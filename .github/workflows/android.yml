@@ -38,9 +38,13 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.JARVIS_SIGNING_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/jarvis.keystore"
+            # Pasted values may carry line breaks or Windows line endings.
+            if ! printf '%s' "$KEYSTORE_B64" | tr -d '\r\n\t ' | base64 -d > "$RUNNER_TEMP/jarvis.keystore"; then
+              echo "::error title=Signing key::The JARVIS_SIGNING_KEYSTORE_B64 secret is not valid base64; paste the whole content of JARVIS_SIGNING_KEYSTORE_B64.txt again."
+              exit 1
+            fi
             echo "JARVIS_SIGNING_KEYSTORE=$RUNNER_TEMP/jarvis.keystore" >> "$GITHUB_ENV"
-            echo "JARVIS_SIGNING_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "JARVIS_SIGNING_PASSWORD=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')" >> "$GITHUB_ENV"
             echo "Signed with the repository key: this APK installs over earlier builds."
           else
             echo "::notice title=One-off signing key::No JARVIS_SIGNING_KEYSTORE_B64 secret, so this APK has a one-off signature. Uninstall the previous Jarvis build before installing it."

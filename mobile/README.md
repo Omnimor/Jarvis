@@ -116,7 +116,23 @@ These are rules of Android itself (checked against the Android developer documen
 There is no signing key in this public repository: anyone could use one to sign an APK that installs
 as an "update" over Jarvis. CI signs with a key from the repository secrets
 `JARVIS_SIGNING_KEYSTORE_B64` (a base64 PKCS12 keystore with key alias `jarvis`) and
-`JARVIS_SIGNING_PASSWORD` when they exist; otherwise each build gets a one-off debug key.
+`JARVIS_SIGNING_PASSWORD` when they exist; otherwise each build gets a one-off debug key, and you
+have to uninstall Jarvis before installing the next build (that deletes its settings, not your clips).
+
+To create the key once, on your own computer:
+
+```bash
+python -m pip install cryptography
+```
+```bash
+python mobile/scripts/make_signing_key.py
+```
+
+It writes the key and two text files to a `jarvis-signing` folder in your home folder. On GitHub,
+open the repository's **Settings → Secrets and variables → Actions → New repository secret** and
+add `JARVIS_SIGNING_KEYSTORE_B64` and `JARVIS_SIGNING_PASSWORD`, each with the whole content of the
+text file of the same name. Keep `jarvis-signing.p12` as a backup and never commit it. The first
+build signed with it still needs one uninstall; after that, builds install over each other.
 
 ## Roadmap
 

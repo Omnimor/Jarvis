@@ -16,8 +16,12 @@ import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Configurator
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import app.jarvis.mobile.buffer.ClipTiming
 import app.jarvis.mobile.buffer.MediaStoreClip
 import app.jarvis.mobile.buffer.TriggerSource
 import app.jarvis.mobile.capture.CaptureActivity
@@ -36,7 +40,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import java.util.regex.Pattern
 
@@ -56,8 +62,14 @@ class CaptureEndToEndTest {
     private val graph get() = context.graph
     private val savedUris = mutableListOf<Uri>()
 
+    /** A stuck step fails the test with a stack trace instead of hanging CI. */
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(420)
+
     @Before
     fun setUp() {
+        // The test pattern animates all the time, so the screen is never "idle"; don't wait long for it.
+        Configurator.getInstance().waitForIdleTimeout = 500
         TestHooks.allowSoftwareEncoder = true
         if (Build.VERSION.SDK_INT >= 33) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -105,10 +117,11 @@ class CaptureEndToEndTest {
 
         // The home screen shows the live numbers while recording (and does not crash doing so).
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        val debugLine = device.wait(Until.findObject(By.textStartsWith("Encoder fps:")), 10_000)
-        assertNotNull(debugLine)
+        assertNotNull(device.wait(Until.findObject(By.text("Jarvis Mobile")), 10_000))
         SystemClock.sleep(2_500) // a few refreshes of the numbers
-        assertNotNull(device.findObject(By.textStartsWith("Jarvis CPU:")))
+        findByScrolling(By.textStartsWith("Encoder fps:"))
+        findByScrolling(By.textStartsWith("Jarvis CPU:"))
+        assertTrue("Jarvis stopped while showing the home screen", graph.captureState.value.status == CaptureStatus.RECORDING)
         context.startActivity(Intent(context, TestPatternActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         device.waitForIdle()
 
@@ -117,7 +130,9 @@ class CaptureEndToEndTest {
         val first = clipAndWait { pressNotificationAction("Clip") }
         val firstFile = checkMp4(first)
         Log.i(TAG, "First clip: $firstFile")
-        assertTrue("clip lasts ${firstFile.durationUs} µs", firstFile.durationUs in CLIP_SECONDS * 1_000_000L..(CLIP_SECONDS + 1) * 1_000_000L + 100_000)
+        // A clip starts on a keyframe up to ClipTiming.START_SLACK_US before the asked-for start.
+        val longest = CLIP_SECONDS * 1_000_000L + ClipTiming.START_SLACK_US + 100_000
+        assertTrue("clip lasts ${firstFile.durationUs} µs", firstFile.durationUs in CLIP_SECONDS * 1_000_000L..longest)
         assertTrue("only ${firstFile.frames} frames", firstFile.frames >= CLIP_SECONDS * 5)
         assertTrue(
             "reported ${first.durationMs} ms, file ${firstFile.durationUs} µs",
@@ -253,8 +268,19 @@ class CaptureEndToEndTest {
         device.pressBack()
     }
 
+    /** Finds a line on the (scrolling) home screen, scrolling down to it if it is below the fold. */
+    private fun findByScrolling(selector: BySelector): UiObject2 {
+        device.findObject(selector)?.let { return it }
+        val scrollable = device.findObject(By.scrollable(true))
+            ?: throw AssertionError("Nothing scrollable on screen while looking for $selector:\n" + dumpWindow())
+        return scrollable.scrollUntil(Direction.DOWN, Until.findObject(selector))
+            ?: throw AssertionError("Not on screen: $selector\n" + dumpWindow())
+    }
+
     private fun dumpWindow(): String = try {
-        device.executeShellCommand("uiautomator dump /dev/tty")
+        val out = java.io.ByteArrayOutputStream()
+        device.dumpWindowHierarchy(out)
+        out.toString(Charsets.UTF_8.name())
     } catch (e: Exception) {
         "(no window dump: ${e.message})"
     }

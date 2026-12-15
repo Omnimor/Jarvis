@@ -7,3 +7,10 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+
+# Signing keys (see scripts/make_signing_key.py); never commit them
+*.p12
+*.jks
+*.keystore
+JARVIS_SIGNING_*.txt
+jarvis-signing/
