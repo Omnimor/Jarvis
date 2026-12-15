@@ -140,7 +140,9 @@ class CaptureEndToEndTest {
 
         // 1. Record more than a clip's length of moving content, then press Clip in the notification.
         SystemClock.sleep((CLIP_SECONDS + 4) * 1000L)
-        val first = clipAndWait { pressNotificationAction("Clip") }
+        val first = clipAndWait { before ->
+            pressNotificationAction("Clip") { graph.captureState.value.let { it.savingClips > 0 || it.lastClip != before } }
+        }
         val firstFile = checkMp4(first)
         Log.i(TAG, "First clip: $firstFile")
         // A clip starts on a keyframe up to ClipTiming.START_SLACK_US before the asked-for start.
@@ -171,14 +173,14 @@ class CaptureEndToEndTest {
         assertTrue("clip after resume lasts ${secondFile.durationUs} µs", secondFile.durationUs in 2_000_000L..5_500_000L)
 
         // 3. Stop from the notification.
-        pressNotificationAction("Stop")
+        pressNotificationAction("Stop") { graph.captureState.value.status != CaptureStatus.RECORDING }
         waitFor("capture to stop", 20_000) { graph.captureState.value.status == CaptureStatus.IDLE }
         assertTrue(graph.engine == null)
     }
 
-    private fun clipAndWait(trigger: () -> Unit): SavedClip {
+    private fun clipAndWait(trigger: (before: SavedClip?) -> Unit): SavedClip {
         val before = graph.captureState.value.lastClip
-        trigger()
+        trigger(before)
         waitFor("the clip to be saved", 30_000) {
             val state = graph.captureState.value
             if (state.message?.isError == true) fail(state.message.text)
@@ -261,40 +263,55 @@ class CaptureEndToEndTest {
     }
 
     /**
-     * Presses a button of Jarvis' notification in the shade, like a person would. A busy emulator
-     * sometimes shows the shade without readable content, so the shade is opened up to three times;
-     * if the button never shows, the notification's own PendingIntent for that button is sent.
+     * Presses a button of Jarvis' notification in the shade, like a person would, and waits for
+     * [effect]. A busy emulator sometimes shows the shade without readable content, or moves it
+     * while a new notification slides in (the tap then lands elsewhere), so a press that had no
+     * effect is repeated. If the button never works from the shade, the notification's own
+     * PendingIntent for that button is sent: the test still proves the notification carries it.
      */
-    private fun pressNotificationAction(label: String) {
+    private fun pressNotificationAction(label: String, effect: () -> Boolean) {
         Log.i(TAG, "Pressing '$label'. ${describeNotifications()}")
         val selector = By.text(Pattern.compile("(?i)^${Pattern.quote(label)}$"))
         var shade = ""
         repeat(3) {
             device.openNotification()
+            SystemClock.sleep(1_000) // let the shade finish opening and laying out
             val deadline = SystemClock.uptimeMillis() + 6_000
             while (SystemClock.uptimeMillis() < deadline) {
                 val button = device.wait(Until.findObject(selector), 1_000) ?: continue
                 try {
                     button.click()
+                } catch (e: StaleObjectException) {
+                    Log.i(TAG, "The shade changed while pressing '$label'; trying again")
+                    continue
+                }
+                if (waitUntil(5_000, effect)) {
                     Log.i(TAG, "Pressed '$label' in the notification shade")
-                    SystemClock.sleep(500)
                     collapseShade()
                     return
-                } catch (e: StaleObjectException) {
-                    // The shade redrew between finding and pressing (e.g. a "Clip saved" notification arrived).
-                    Log.i(TAG, "The shade changed while pressing '$label'; trying again")
                 }
+                Log.w(TAG, "Pressing '$label' in the shade had no effect; opening the shade again")
+                break
             }
             shade = dumpWindow()
             collapseShade()
             SystemClock.sleep(1_000)
         }
-        Log.w(TAG, "'$label' not found in the shade. Last shade window:\n$shade")
+        Log.w(TAG, "'$label' did not work from the shade. Last shade window:\n$shade")
         val action = jarvisNotification()?.actions?.firstOrNull { it.title.toString().equals(label, ignoreCase = true) }
             ?: throw AssertionError("Jarvis' notification has no '$label' button. ${describeNotifications()}\nState: ${graph.captureState.value}")
         Log.w(TAG, "Sending the notification's '$label' action directly")
         action.actionIntent.send()
-        SystemClock.sleep(500)
+        waitFor("'$label' to take effect", 10_000, effect)
+    }
+
+    private fun waitUntil(timeoutMs: Long, condition: () -> Boolean): Boolean {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (condition()) return true
+            SystemClock.sleep(100)
+        }
+        return condition()
     }
 
     /** Closes the notification shade without touching the app below it (Back would close the app). */

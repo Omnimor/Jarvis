@@ -2,13 +2,14 @@
 # Boots a headless Android emulator and runs the instrumented (end-to-end) tests on it.
 # Used by CI; also works on a Linux machine with KVM.
 #
-#   scripts/emulator-test.sh <api> <image-type>     e.g.  34 google_apis   or   37.2 google_apis_ps16k
+#   scripts/emulator-test.sh <api> <image-type> [gpu]   e.g.  34 google_apis   or   37.2 google_apis_ps16k guest
 #
 # Every wait has a time limit, so a stuck emulator or test fails with diagnostics instead of hanging.
 set -euo pipefail
 
 API="$1"
 TARGET="$2"
+GPU="${3:-swiftshader_indirect}"
 IMAGE="system-images;android-${API};${TARGET};x86_64"
 SDK="${ANDROID_HOME:?ANDROID_HOME must point to the Android SDK}"
 ADB="$SDK/platform-tools/adb"
@@ -42,7 +43,7 @@ echo "::endgroup::"
 
 echo "::group::Boot the emulator"
 "$SDK/emulator/emulator" -avd jarvis-test -no-window -no-audio -no-boot-anim -no-snapshot \
-  -gpu swiftshader_indirect -camera-back none -camera-front none -memory 3072 -cores 3 \
+  -gpu "$GPU" -camera-back none -camera-front none -memory 3072 -cores 3 \
   > "$OUT/emulator.log" 2>&1 &
 EMULATOR_PID=$!
 LOGCAT_PID=""

@@ -73,13 +73,17 @@ jobs:
     name: Emulator, Android ${{ matrix.label }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # The Android 17 16 KB-page emulator image is unstable on CI runners (its graphics and UWB services
+    # crash after boot and Android restarts underneath the test), so its result does not block. It
+    # matters from phase 4 on, when the voice library's native code must load with 16 KB pages.
+    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { api: "29", target: google_apis, label: "10 (API 29)" }
-          - { api: "34", target: google_apis, label: "14 (API 34)" }
-          - { api: "37.2", target: google_apis_ps16k, label: "17 (API 37.2, 16 KB pages)" }
+          - { api: "29", target: google_apis, gpu: swiftshader_indirect, experimental: false, label: "10 (API 29)" }
+          - { api: "34", target: google_apis, gpu: swiftshader_indirect, experimental: false, label: "14 (API 34)" }
+          - { api: "37.2", target: google_apis_ps16k, gpu: guest, experimental: true, label: "17 (API 37.2, 16 KB pages)" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -95,7 +99,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: End-to-end tests on the emulator
-        run: scripts/emulator-test.sh "${{ matrix.api }}" "${{ matrix.target }}"
+        run: scripts/emulator-test.sh "${{ matrix.api }}" "${{ matrix.target }}" "${{ matrix.gpu }}"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
