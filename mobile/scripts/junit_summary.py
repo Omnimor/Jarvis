@@ -1,6 +1,9 @@
 """Prints a summary of JUnit XML results, with GitHub annotations for failures.
 
-Usage: python3 scripts/junit_summary.py <directory> [<directory> ...]
+Usage: python3 scripts/junit_summary.py [--min-tests N] <directory> [<directory> ...]
+
+Exits with 1 if a test failed or fewer than N tests ran (a test run that silently ran nothing, for
+example because the APK did not install, must not pass).
 """
 
 from __future__ import annotations
@@ -10,7 +13,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-def main(directories: list[str]) -> int:
+def main(directories: list[str], min_tests: int = 0) -> int:
     total = failed = skipped = 0
     for directory in directories:
         for report in sorted(Path(directory).rglob("*.xml")):
@@ -30,8 +33,16 @@ def main(directories: list[str]) -> int:
                     print(f"::error title={name}::{first_lines}")
                     print(f"--- {name}\n{(problem.text or message)[:4000]}\n")
     print(f"{total} tests, {failed} failed, {skipped} skipped")
+    if total < min_tests:
+        print(f"::error title=Tests did not run::Expected at least {min_tests} test(s) but found {total} in {', '.join(directories)}")
+        return 1
     return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:] or ["."]))
+    args = sys.argv[1:]
+    minimum = 0
+    if args[:1] == ["--min-tests"]:
+        minimum = int(args[1])
+        args = args[2:]
+    sys.exit(main(args or ["."], minimum))

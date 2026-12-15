@@ -78,6 +78,11 @@ device_setup settings put global animator_duration_scale 0
 device_setup settings put system screen_off_timeout 1800000
 device_setup svc power stayon true
 device_setup input keyevent 82
+# Some Android 17 emulator images refuse every app install: system_server is denied the
+# GET_USAGE_STATS app-op while it checks free space ("android from uid 1000 not allowed to perform
+# GET_USAGE_STATS"). Allowing that app-op for the system fixes it.
+timeout 30 "$ADB" shell appops set --uid android GET_USAGE_STATS allow || true
+timeout 30 "$ADB" shell appops set android GET_USAGE_STATS allow || true
 timeout 30 "$ADB" logcat -c || true
 "$ADB" logcat -v threadtime > "$OUT/logcat.txt" 2>&1 &
 LOGCAT_PID=$!
@@ -92,5 +97,6 @@ if [ "$status" -ne 0 ]; then
   grep -E "Jarvis|JarvisE2E|TestRunner|AndroidRuntime|MediaProjection|CCodec|MediaCodec|ActivityManager: (Start|Process|Force)|FATAL|ANR" "$OUT/logcat.txt" | tail -400 || true
   echo "::endgroup::"
 fi
-python3 scripts/junit_summary.py app/build/outputs/androidTest-results || true
+# Gradle reports success when the APKs fail to install and no test runs, so count the tests too.
+python3 scripts/junit_summary.py --min-tests 1 app/build/outputs/androidTest-results || status=1
 exit "$status"

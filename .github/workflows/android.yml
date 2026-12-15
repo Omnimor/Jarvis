@@ -53,7 +53,7 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest --console=plain
       - name: Test summary
         if: always()
-        run: python3 scripts/junit_summary.py app/build/test-results
+        run: python3 scripts/junit_summary.py --min-tests 1 app/build/test-results
       - name: Upload the APK to install on a phone
         uses: actions/upload-artifact@v4
         with:

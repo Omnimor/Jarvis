@@ -1,6 +1,7 @@
 package app.jarvis.mobile
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentUris
 import android.content.Intent
@@ -30,6 +31,7 @@ import app.jarvis.mobile.capture.CaptureEngine
 import app.jarvis.mobile.debug.TestPatternActivity
 import app.jarvis.mobile.service.CaptureService
 import app.jarvis.mobile.service.CaptureStatus
+import app.jarvis.mobile.service.NotificationController
 import app.jarvis.mobile.service.SavedClip
 import app.jarvis.mobile.settings.CaptureMode
 import app.jarvis.mobile.settings.QualityPreset
@@ -249,36 +251,59 @@ class CaptureEndToEndTest {
     }
 
     /**
-     * Presses a button of Jarvis' notification in the shade. If the shade shows the notification
-     * collapsed, falls back to sending that button's PendingIntent, which is exactly what a press does.
+     * Presses a button of Jarvis' notification in the shade, like a person would. A busy emulator
+     * sometimes shows the shade without readable content, so the shade is opened up to three times;
+     * if the button never shows, the notification's own PendingIntent for that button is sent.
      */
     private fun pressNotificationAction(label: String) {
-        device.openNotification()
+        Log.i(TAG, "Pressing '$label'. ${describeNotifications()}")
         val selector = By.text(Pattern.compile("(?i)^${Pattern.quote(label)}$"))
-        var pressed = false
-        val deadline = SystemClock.uptimeMillis() + 8_000
-        while (!pressed && SystemClock.uptimeMillis() < deadline) {
-            val button = device.wait(Until.findObject(selector), 1_000) ?: continue
-            try {
-                button.click()
-                pressed = true
-                Log.i(TAG, "Pressed '$label' in the notification shade")
-            } catch (e: StaleObjectException) {
-                // The shade redrew between finding and pressing (e.g. a "Clip saved" notification arrived).
-                Log.i(TAG, "The shade changed while pressing '$label'; trying again")
+        var shade = ""
+        repeat(3) {
+            device.openNotification()
+            val deadline = SystemClock.uptimeMillis() + 6_000
+            while (SystemClock.uptimeMillis() < deadline) {
+                val button = device.wait(Until.findObject(selector), 1_000) ?: continue
+                try {
+                    button.click()
+                    Log.i(TAG, "Pressed '$label' in the notification shade")
+                    SystemClock.sleep(500)
+                    collapseShade()
+                    return
+                } catch (e: StaleObjectException) {
+                    // The shade redrew between finding and pressing (e.g. a "Clip saved" notification arrived).
+                    Log.i(TAG, "The shade changed while pressing '$label'; trying again")
+                }
             }
+            shade = dumpWindow()
+            collapseShade()
+            SystemClock.sleep(1_000)
         }
-        if (!pressed) {
-            Log.w(TAG, "'$label' not visible in the shade; sending the notification action directly")
-            val manager = context.getSystemService(NotificationManager::class.java)
-            val action = manager.activeNotifications
-                .firstOrNull { it.id == 1 }
-                ?.notification?.actions?.firstOrNull { it.title.toString().equals(label, ignoreCase = true) }
-            if (action == null) fail("Jarvis' notification has no '$label' button")
-            action!!.actionIntent.send()
-        }
+        Log.w(TAG, "'$label' not found in the shade. Last shade window:\n$shade")
+        val action = jarvisNotification()?.actions?.firstOrNull { it.title.toString().equals(label, ignoreCase = true) }
+            ?: throw AssertionError("Jarvis' notification has no '$label' button. ${describeNotifications()}\nState: ${graph.captureState.value}")
+        Log.w(TAG, "Sending the notification's '$label' action directly")
+        action.actionIntent.send()
         SystemClock.sleep(500)
-        device.pressBack()
+    }
+
+    /** Closes the notification shade without touching the app below it (Back would close the app). */
+    private fun collapseShade() {
+        device.executeShellCommand("cmd statusbar collapse")
+    }
+
+    private fun jarvisNotification(): Notification? =
+        context.getSystemService(NotificationManager::class.java).activeNotifications
+            .firstOrNull { it.id == NotificationController.ID_CAPTURE }?.notification
+
+    private fun describeNotifications(): String {
+        val active = context.getSystemService(NotificationManager::class.java).activeNotifications
+        if (active.isEmpty()) return "Jarvis has no active notifications."
+        return active.joinToString("; ", prefix = "Jarvis' notifications: ") { sbn ->
+            val n = sbn.notification
+            "id ${sbn.id} '${n.extras.getCharSequence(Notification.EXTRA_TITLE)}' " +
+                "buttons [${n.actions?.joinToString { it.title } ?: ""}]"
+        }
     }
 
     /** Finds a line on the (scrolling) home screen, scrolling down to it if it is below the fold. */
