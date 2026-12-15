@@ -94,9 +94,22 @@ timeout 30 "$ADB" logcat -c || true
 LOGCAT_PID=$!
 echo "::endgroup::"
 
+# The Android 17 emulator now and then drops `adb shell cmd` connections ("cmd: Failure calling
+# service package: Broken pipe"), and Gradle then reports success without running anything. A run
+# that failed to install the APKs is retried; the test itself is never re-run once it started.
 status=0
-timeout 1200 ./gradlew :app:connectedDebugAndroidTest --console=plain || status=$?
-[ "$status" -eq 124 ] && echo "::error::The instrumented tests did not finish within 20 minutes"
+for attempt in 1 2 3; do
+  status=0
+  timeout 1200 ./gradlew :app:connectedDebugAndroidTest --console=plain 2>&1 | tee "$OUT/gradle-test-$attempt.log" || status=$?
+  [ "$status" -eq 124 ] && echo "::error::The instrumented tests did not finish within 20 minutes"
+  if grep -q "Failed to install APK" "$OUT/gradle-test-$attempt.log"; then
+    echo "::warning::Installing the APKs on the emulator failed (attempt $attempt of 3)"
+    status=1
+    sleep 15
+    continue
+  fi
+  break
+done
 
 if [ "$status" -ne 0 ]; then
   echo "::group::Logcat (Jarvis, tests, crashes)"
