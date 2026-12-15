@@ -1,0 +1,82 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis-clipper"
+version = "0.1.0"
+description = "Jarvis: an offline replay-buffer screen clipper for Windows with hotkey and voice triggers."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Jarvis contributors" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: Multimedia :: Video :: Capture",
+]
+# Phase 1 runtime dependencies. Later phases add audio (PyAudioWPatch, numpy), voice (vosk), GUI (PySide6).
+dependencies = [
+    "pydantic>=2.6,<3",
+    "psutil>=5.9",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-timeout>=2.3",
+    "ruff>=0.6",
+    "mypy>=1.10",
+    "types-psutil",
+    "nox>=2024.4",
+]
+
+[project.scripts]
+jarvis = "jarvis.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["jarvis*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: needs FFmpeg and runs real recordings (slower)",
+    "windows: needs Windows APIs",
+]
+timeout = 180
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "N"]
+ignore = [
+    "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR2004",  # complexity/magic-number rules are too noisy here
+    "PLW0603",  # module-level singletons (job object) use `global` deliberately
+    "RUF001", "RUF002", "RUF003",  # allow typographic characters in strings/comments
+    "N801", "N802", "N803", "N806", "N815",  # ctypes Win32 structs mirror the Windows SDK naming
+    "SIM105",
+    "PLC0415",  # Windows-only and optional modules are imported lazily on purpose
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["jarvis", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+"jarvis/platform/win32.py" = ["E402"]
+"jarvis/hotkeys/win32_backend.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["jarvis"]
+strict = true
+warn_unreachable = false
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["jarvis.platform.win32", "jarvis.hotkeys.win32_backend"]
+# ctypes.windll / WinDLL only exist on Windows; these modules guard every call with sys.platform checks.
+disable_error_code = ["attr-defined", "unused-ignore"]

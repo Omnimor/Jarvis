@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux / Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install FFmpeg
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+      - name: Install Jarvis
+        run: python -m pip install -e ".[dev]"
+      - name: Lint
+        run: |
+          ruff check jarvis tests scripts noxfile.py
+          ruff format --check jarvis tests scripts noxfile.py
+      - name: Type check
+        run: mypy
+      - name: Unit tests
+        run: pytest -m "not integration" --junitxml=test-results/unit.xml
+      - name: Integration tests (real FFmpeg recordings, synthetic source)
+        run: pytest -m integration --junitxml=test-results/integration.xml
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-py${{ matrix.python }}-results
+          path: test-results/
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows / Python 3.13
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      JARVIS_CI_HOME: ${{ github.workspace }}\ci-home
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Jarvis
+        run: python -m pip install -e ".[dev]"
+      - name: Download FFmpeg with Jarvis (gyan.dev, SHA-256 checked)
+        run: |
+          python -m jarvis --home "$env:JARVIS_CI_HOME" ffmpeg download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:JARVIS_CI_HOME\data\ffmpeg"
+      - name: FFmpeg capabilities
+        run: python -m jarvis --home "$env:JARVIS_CI_HOME" ffmpeg check
+      - name: Unit tests
+        run: pytest -m "not integration" --junitxml=test-results/unit.xml
+      - name: Integration tests (real FFmpeg recordings, synthetic source)
+        run: pytest -m integration --junitxml=test-results/integration.xml
+      - name: Desktop end-to-end (capture, Alt+F8 hotkey, Job Object, selftest)
+        run: python scripts/ci_windows_e2e.py --home "$env:JARVIS_CI_HOME" --out "${{ github.workspace }}\e2e"
+      - name: Upload logs, reports and a sample clip
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-e2e
+          path: |
+            e2e/*.txt
+            e2e/*.json
+            e2e/clips-hotkey/*.mp4
+            ci-home/data/logs/
+            test-results/
+          if-no-files-found: ignore
