@@ -52,6 +52,13 @@ class ClipTimingTest {
     }
 
     @Test
+    fun withoutAnEndMarkerTheLastFrameLastsAsLongAsThePreviousOne() {
+        val pts = longArrayOf(0, 40_000, 70_000)
+        val plan = ClipTiming.plan(pts, 0, 5 * s, frame, canSetLastFrameDuration = false)
+        assertEquals(100_000L, plan.durationUs)
+    }
+
+    @Test
     fun equalTimestampsBecomeStrictlyIncreasing() {
         val plan = ClipTiming.plan(longArrayOf(10, 10, 10, 20), requestedStartUs = 0, requestedEndUs = 20, frameDurationUs = frame)
         for (i in 1 until plan.ptsUs.size) assertTrue(plan.ptsUs[i] > plan.ptsUs[i - 1])

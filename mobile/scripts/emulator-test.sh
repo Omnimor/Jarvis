@@ -14,8 +14,11 @@ OUT="build/emulator"
 mkdir -p "$OUT"
 
 echo "::group::Install $IMAGE"
+# `yes` dies of a broken pipe when sdkmanager exits; that is not a failure, so no pipefail here.
+set +o pipefail
 yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "$IMAGE" "emulator" "platform-tools" > /dev/null
 echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd --force -n jarvis-test -k "$IMAGE" -d pixel_6
+set -o pipefail
 echo "::endgroup::"
 
 echo "::group::Boot the emulator"

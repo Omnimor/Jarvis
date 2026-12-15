@@ -37,8 +37,16 @@ object ClipTiming {
      * @param requestedEndUs when the clip should end: the trigger time plus the post-trigger time, at
      *   most the time saving began.
      * @param frameDurationUs one frame at the chosen frame rate.
+     * @param canSetLastFrameDuration whether the muxer can be told how long the last frame lasts
+     *   (Android 12+). Without it the last frame lasts as long as the one before it.
      */
-    fun plan(framePts: LongArray, requestedStartUs: Long, requestedEndUs: Long, frameDurationUs: Long): Plan {
+    fun plan(
+        framePts: LongArray,
+        requestedStartUs: Long,
+        requestedEndUs: Long,
+        frameDurationUs: Long,
+        canSetLastFrameDuration: Boolean = true,
+    ): Plan {
         require(framePts.isNotEmpty()) { "a clip needs at least one frame" }
         val floor = if (framePts.first() < requestedStartUs - START_SLACK_US) requestedStartUs else framePts.first()
         val squeezed = framePts.count { it < floor }
@@ -50,7 +58,11 @@ object ClipTiming {
         }
         val base = out[0]
         for (i in out.indices) out[i] -= base
-        val end = max(out.last() + frameDurationUs, requestedEndUs - base)
+        val end = when {
+            canSetLastFrameDuration -> max(out.last() + frameDurationUs, requestedEndUs - base)
+            out.size >= 2 -> out.last() + (out.last() - out[out.size - 2])
+            else -> out.last() + frameDurationUs
+        }
         return Plan(out, end)
     }
 }

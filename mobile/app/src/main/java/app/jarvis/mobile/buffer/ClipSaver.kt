@@ -98,6 +98,7 @@ class ClipSaver(
             requestedStartUs = endUs - request.lengthSeconds * 1_000_000L,
             requestedEndUs = minOf(endUs, System.nanoTime() / 1000),
             frameDurationUs = frameDurationUs,
+            canSetLastFrameDuration = CAN_SET_LAST_FRAME_DURATION,
         )
         val durationUs = timing.durationUs
         val stem = FileNamer.render(
@@ -153,7 +154,7 @@ class ClipSaver(
                 info.set(0, frame.remaining(), timing.ptsUs[i - clip.startIndex], flags)
                 muxer.writeSampleData(track, frame, info)
             }
-            if (Build.VERSION.SDK_INT >= 31) {
+            if (CAN_SET_LAST_FRAME_DURATION) {
                 // An empty end-of-stream sample sets how long the last frame shows (documented for MP4).
                 frame.clear().limit(0)
                 info.set(0, 0, timing.endUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -174,6 +175,8 @@ class ClipSaver(
     }
 
     private companion object {
+        /** MediaMuxer takes the last frame's duration from an empty end-of-stream sample (Android 12+). */
+        val CAN_SET_LAST_FRAME_DURATION = Build.VERSION.SDK_INT >= 31
         const val WAIT_GRACE_US = 1_000_000L
         const val WAIT_STEP_MS = 40L
         const val MIN_FREE_BYTES = 64L * 1024 * 1024

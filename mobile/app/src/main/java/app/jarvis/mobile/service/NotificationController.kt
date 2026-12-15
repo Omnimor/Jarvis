@@ -24,9 +24,14 @@ class NotificationController(private val context: Context) {
     fun ensureChannels() {
         manager.createNotificationChannelsCompat(
             listOf(
-                NotificationChannelCompat.Builder(CHANNEL_CAPTURE, NotificationManagerCompat.IMPORTANCE_LOW)
+                // Default importance, but silent: Android collapses low-importance notifications into a
+                // "Silent" section where the Clip / Pause / Stop buttons are hidden until expanded.
+                NotificationChannelCompat.Builder(CHANNEL_CAPTURE, NotificationManagerCompat.IMPORTANCE_DEFAULT)
                     .setName(context.getString(R.string.channel_capture))
                     .setDescription(context.getString(R.string.channel_capture_description))
+                    .setSound(null, null)
+                    .setVibrationEnabled(false)
+                    .setLightsEnabled(false)
                     .setShowBadge(false)
                     .build(),
                 NotificationChannelCompat.Builder(CHANNEL_CLIPS, NotificationManagerCompat.IMPORTANCE_LOW)
@@ -54,7 +59,7 @@ class NotificationController(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openApp())
         val info = state.info

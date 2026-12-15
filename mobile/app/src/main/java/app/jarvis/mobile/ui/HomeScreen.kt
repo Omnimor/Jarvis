@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,6 +47,7 @@ import app.jarvis.mobile.settings.Settings
 data class LiveStats(val stats: EngineStats, val rates: LiveRates?)
 
 class HomeActions(
+    val openNotificationSettings: () -> Unit,
     val start: () -> Unit,
     val clip: () -> Unit,
     val pause: () -> Unit,
@@ -59,7 +61,7 @@ class HomeActions(
 )
 
 @Composable
-fun HomeScreen(state: CaptureState, settings: Settings, live: LiveStats?, actions: HomeActions) {
+fun HomeScreen(state: CaptureState, settings: Settings, live: LiveStats?, notificationsAllowed: Boolean, actions: HomeActions) {
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -76,6 +78,7 @@ fun HomeScreen(state: CaptureState, settings: Settings, live: LiveStats?, action
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (!notificationsAllowed) NotificationsOffCard(actions)
             StatusCard(state, actions)
             OptionsCard(settings, editable = state.status == CaptureStatus.IDLE, actions)
             state.lastClip?.let { LastClipCard(it, actions) }
@@ -86,6 +89,24 @@ fun HomeScreen(state: CaptureState, settings: Settings, live: LiveStats?, action
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun NotificationsOffCard(actions: HomeActions) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Notifications are off", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "The Clip, Pause and Stop buttons live in Jarvis' notification. Without notifications you can " +
+                    "only clip from this screen.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            FilledTonalButton(onClick = actions.openNotificationSettings) { Text("Turn on notifications") }
         }
     }
 }

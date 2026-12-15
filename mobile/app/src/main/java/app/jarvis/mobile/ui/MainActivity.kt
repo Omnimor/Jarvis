@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -59,11 +60,17 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                val notificationsAllowed by produceState(graph.notifications.canPost(), lifecycle) {
+                    // Re-checked whenever Jarvis comes back to the front (e.g. from Android's settings).
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { value = graph.notifications.canPost() }
+                }
                 HomeScreen(
                     state = state,
                     settings = settings,
                     live = live,
+                    notificationsAllowed = notificationsAllowed,
                     actions = HomeActions(
+                        openNotificationSettings = ::openNotificationSettings,
                         start = ::startCapture,
                         clip = ::clipNow,
                         pause = { graph.engine?.pause() },
@@ -87,6 +94,15 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             startActivity(CaptureActivity.intent(this))
+        }
+    }
+
+    private fun openNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
         }
     }
 

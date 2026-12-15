@@ -111,7 +111,7 @@ class CaptureEndToEndTest {
         assertTrue("only ${firstFile.frames} frames", firstFile.frames >= CLIP_SECONDS * 5)
         assertTrue(
             "reported ${first.durationMs} ms, file ${firstFile.durationUs} µs",
-            kotlin.math.abs(first.durationMs * 1000 - firstFile.durationUs) < 150_000,
+            kotlin.math.abs(first.durationMs * 1000 - firstFile.durationUs) < 100_000,
         )
         checkMediaStoreEntry(first)
 
