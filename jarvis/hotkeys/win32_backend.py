@@ -140,6 +140,7 @@ class Win32HotkeyBackend:
 
     def _register_all(self, bindings: Mapping[str, Hotkey]) -> dict[str, str]:
         self._unregister_all()
+        self._ids = itertools.count(1)  # application hotkey ids must stay below 0xC000
         errors: dict[str, str] = {}
         for action, hotkey in bindings.items():
             hotkey_id = next(self._ids)

@@ -7,6 +7,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -62,6 +63,9 @@ class Collector:
                 found = [e for e in self.events if isinstance(e, kind)]
                 if len(found) >= count:
                     return found
+                failed = [e for e in self.events if isinstance(e, ClipFailed)]
+                if kind is ClipSaved and failed:
+                    raise AssertionError(f"clip failed: {failed[0]}")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise AssertionError(f"timed out waiting for {count} {kind.__name__}; got {self.events}")
@@ -176,6 +180,31 @@ def test_janitor_keeps_only_the_buffer_length(recorder: tuple[ReplayBuffer, Save
     files = list(rig.paths.default_buffer_dir.rglob("*.ts"))
     # 8 s buffer of 1 s segments, plus the segment being written and one of slack
     assert 6 <= len(files) <= 11
+
+
+def test_folders_with_quotes_percent_signs_and_backslashes(rig: Rig) -> None:
+    """FFmpeg parses some paths (concat lists, segment patterns): odd folder names must still work."""
+    odd = rig.paths.data_dir / ("50% O'Brien's clips & co" + ("" if sys.platform == "win32" else " back\\slash"))
+    config = make_config()
+    buffer = ReplayBuffer(
+        ffmpeg=rig.info, probe=rig.probe, bus=rig.bus, buffer_dir=odd / "buffer",
+        logs_dir=rig.paths.logs_dir, video=config.video, buffer_seconds=8.0,
+    )  # fmt: skip
+    scheduler = SaveScheduler(buffer, Exporter(rig.info, odd / "work", rig.paths.logs_dir), rig.bus)
+    buffer.start()
+    try:
+        wait_recording(buffer)
+        time.sleep(4)
+        scheduler.submit(
+            TriggerRequest(TriggerSource.CONSOLE, 2.0, wall_time()), config=config, output_dir=odd / "clips",
+            game="Desktop", profile="Default",
+        )  # fmt: skip
+        saved = rig.events.wait_for(ClipSaved)[0]
+        assert isinstance(saved, ClipSaved)
+        assert saved.path.parent == odd / "clips" and saved.path.is_file()
+    finally:
+        scheduler.shutdown(10)
+        buffer.stop()
 
 
 def test_crashed_recorder_is_restarted(recorder: tuple[ReplayBuffer, SaveScheduler]) -> None:

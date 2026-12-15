@@ -61,8 +61,27 @@ def classify_failure(stderr_lines: Sequence[str]) -> FailureKind:
     return FailureKind.UNKNOWN
 
 
+# FFmpeg's follow-up lines that repeat an error without saying what went wrong
+_GENERIC = re.compile(
+    r"Task finished with error|Terminating thread|Nothing was written into output|Conversion failed|"
+    r"Error while opening encoder|Could not open encoder before EOF|Error sending frames to consumers|"
+    r"Error while filtering|Error initializing output stream|Error opening (input|output) files?\b|"
+    r"Exiting normally|received signal",
+    re.IGNORECASE,
+)
+_LEVEL_TAG = re.compile(r"\[(error|fatal|warning)\]\s*")
+_ADDRESS = re.compile(r" @ (0x)?[0-9a-fA-F]+\]")
+
+
 def summarize(stderr_lines: Sequence[str], limit: int = 3) -> str:
-    """The most useful few stderr lines for a user-facing message."""
-    interesting = [line for line in stderr_lines if "[error]" in line or "[fatal]" in line] or list(stderr_lines)
-    cleaned = [re.sub(r"^\[(error|fatal|warning)\]\s*", "", line).strip() for line in interesting[-limit:]]
-    return " | ".join(line for line in cleaned if line)
+    """The most useful few stderr lines for a user-facing message.
+
+    Error-level lines are preferred, and FFmpeg's generic follow-up lines ("Task finished with error",
+    "Conversion failed!") are skipped when a more specific line says what actually went wrong.
+    """
+    lines = [line.strip() for line in stderr_lines if line.strip()]
+    errors = [line for line in lines if "[error]" in line or "[fatal]" in line] or lines
+    specific = [line for line in errors if not _GENERIC.search(line)]
+    chosen = specific[-limit:] if specific else errors[-limit:]
+    cleaned = [_ADDRESS.sub("]", _LEVEL_TAG.sub("", line)).strip() for line in chosen]
+    return " | ".join(dict.fromkeys(line for line in cleaned if line))

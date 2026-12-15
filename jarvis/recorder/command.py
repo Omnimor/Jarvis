@@ -9,6 +9,7 @@ gap from 0 and drop everything). The segment muxer starts a new ``.ts`` file at 
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,6 +77,11 @@ def video_filter(capture: CaptureSpec, encoder: EncoderSpec, video: VideoSetting
     return ",".join(steps), True
 
 
+def segment_pattern(session_dir: Path) -> str:
+    """Output pattern for the segment muxer; ``%`` in folder names must be doubled (``100%`` -> ``100%%``)."""
+    return str(session_dir).replace("%", "%%") + os.sep + SEGMENT_PATTERN
+
+
 def build_recorder_command(
     ffmpeg: Path,
     capture: CaptureSpec,
@@ -112,7 +118,7 @@ def build_recorder_command(
         "-reset_timestamps", "0",
         "-segment_list", str(list_file),
         "-segment_list_type", "csv",
-        str(session_dir / SEGMENT_PATTERN),
+        segment_pattern(session_dir),
     ]  # fmt: skip
     return RecorderCommand(
         argv=argv,

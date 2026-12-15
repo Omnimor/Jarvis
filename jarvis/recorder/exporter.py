@@ -12,7 +12,7 @@ import logging
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 
 from jarvis.clips.naming import partial_path
 from jarvis.config.schema import Container
@@ -53,6 +53,21 @@ class ProbeResult:
     width: int | None
     height: int | None
     audio_streams: int
+
+
+def concat_list_entry(path: PurePath) -> str:
+    """One line of a ``concatf`` list file.
+
+    FFmpeg reads each line with ``av_get_token``, where ``\\`` and ``'`` are escape characters: a Windows
+    path such as ``C:\\Users\\me`` would arrive as ``C:Usersme``. Windows paths are therefore written with
+    forward slashes (which Windows accepts) and both characters are escaped.
+    """
+    text = path.as_posix() if isinstance(path, PureWindowsPath) else str(path)
+    return text.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def write_concat_list(list_file: Path, segments: list[Path]) -> None:
+    list_file.write_text("".join(f"{concat_list_entry(p)}\n" for p in segments), encoding="utf-8", newline="\n")
 
 
 def build_export_args(ffmpeg: Path, request: ExportRequest, list_file: Path, partial: Path) -> list[str]:
@@ -115,7 +130,7 @@ class Exporter:
         request.output.parent.mkdir(parents=True, exist_ok=True)
         self._work_dir.mkdir(parents=True, exist_ok=True)
         list_file = self._work_dir / f"clip-{os.getpid()}-{job_id}.txt"
-        list_file.write_text("".join(f"{s.path.resolve()}\n" for s in selection.segments), encoding="utf-8")
+        write_concat_list(list_file, [s.path.resolve() for s in selection.segments])
         partial = partial_path(request.output)
         argv = build_export_args(self._ffmpeg.ffmpeg, request, list_file, partial)
         timeout = 120.0 + selection.duration * (3.0 if request.reencode_args else 0.5)

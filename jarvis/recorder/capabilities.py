@@ -17,13 +17,17 @@ from pathlib import Path
 
 from jarvis.core.fsutil import atomic_write_text
 from jarvis.core.subproc import run_hidden
+from jarvis.recorder.diagnostics import summarize
 from jarvis.recorder.ffmpeg import FFmpegInfo
 
 log = logging.getLogger(__name__)
 
 SOFTWARE_ENCODERS = frozenset({"libx264", "libx265", "libsvtav1", "libaom-av1"})
 
-_FILTER_RE = re.compile(r"^\s*[T.][S.][C.]\s+(\S+)\s+\S*->\S*\s")
+# " TSC name  V->V  description" up to FFmpeg 8; FFmpeg 9 dropped the C (command support) column: " TS name ..."
+_FILTER_RE = re.compile(r"^\s*[T.][S.][C.]?\s+(\S+)\s+\S+->\S+(?:\s|$)")
+# fewer filters than this means the listing format changed again: ask FFmpeg about each filter instead
+MIN_PLAUSIBLE_FILTERS = 20
 _ENCODER_RE = re.compile(r"^\s*[VAS.][F.][S.][X.][B.][D.]\s+([A-Za-z0-9_\-]+)\s")
 _DEVICE_RE = re.compile(r"^\s?([D ])([E ])\s+(\S+)\s")
 
@@ -71,6 +75,15 @@ def _list(ffmpeg: Path, flag: str) -> str:
     return result.stdout
 
 
+def filter_exists(ffmpeg: Path, name: str) -> bool:
+    """Ask FFmpeg about one filter (prints ``Filter <name>`` or ``Unknown filter '<name>'``)."""
+    try:
+        result = run_hidden([ffmpeg, "-hide_banner", "-h", f"filter={name}"], timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return re.search(rf"^Filter {re.escape(name)}\s*$", result.stdout, re.MULTILINE) is not None
+
+
 def read_listing(ffmpeg: Path) -> Listing:
     return Listing(
         filters=parse_filters(_list(ffmpeg, "-filters")),
@@ -97,8 +110,7 @@ def run_test_encode(ffmpeg: Path, encoder: str, timeout: float = 30.0) -> tuple[
         return False, "timed out"
     except OSError as exc:
         return False, str(exc)
-    detail = " | ".join(line.strip() for line in result.stderr.splitlines()[-3:] if line.strip())
-    return result.returncode == 0, detail
+    return result.returncode == 0, summarize(result.stderr.splitlines(), limit=2)
 
 
 class CapabilityProbe:
@@ -113,6 +125,7 @@ class CapabilityProbe:
         self._encoder_results: dict[str, bool] = {}
         self._encoder_details: dict[str, str] = {}
         self._failed_at_runtime: set[str] = set()
+        self._filter_help: dict[str, bool] = {}
         self._load_cache()
 
     def _cache_key(self, gpu_key: str) -> str:
@@ -159,7 +172,17 @@ class CapabilityProbe:
             return self._listing
 
     def has_filter(self, name: str) -> bool:
-        return name in self.listing.filters
+        listing = self.listing
+        if len(listing.filters) >= MIN_PLAUSIBLE_FILTERS:
+            return name in listing.filters
+        with self._lock:
+            known = self._filter_help.get(name)
+        if known is None:
+            log.warning("Unexpected `ffmpeg -filters` output; checking %s with `ffmpeg -h filter=%s`", name, name)
+            known = filter_exists(self.info.ffmpeg, name)
+            with self._lock:
+                self._filter_help[name] = known
+        return known
 
     def has_encoder(self, name: str) -> bool:
         return name in self.listing.encoders

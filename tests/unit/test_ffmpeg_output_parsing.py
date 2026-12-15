@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from jarvis.recorder.capabilities import parse_encoders, parse_filters, parse_input_devices, parse_input_protocols
@@ -49,8 +51,26 @@ DEVICES = """Devices:
 """
 
 
+# FFmpeg 9 dropped the "C" (command support) flag column
+FILTERS_V9 = """Filters:
+  T.. = Timeline support
+  .S. = Slice threading
+  A = Audio input/output
+  V = Video input/output
+  N = Dynamic number and/or type of input/output
+  | = Source or sink filter
+  ------
+ .. abench            A->A       Benchmark part of a filtergraph.
+ TS colorspace        V->V       Convert between colorspaces.
+ .. ddagrab           |->V       Grab Windows Desktop images using Desktop Duplication API
+ .. gfxcapture        |->V       Capture a window or monitor using Windows.Graphics.Capture.
+ .. nullsink          V->|       Do absolutely nothing with the input video.
+"""
+
+
 def test_capability_parsers() -> None:
     assert parse_filters(FILTERS) == {"abench", "realtime", "ddagrab", "gfxcapture"}
+    assert parse_filters(FILTERS_V9) == {"abench", "colorspace", "ddagrab", "gfxcapture", "nullsink"}
     assert parse_encoders(ENCODERS) == {"libx264", "h264_nvenc", "aac"}
     assert parse_input_protocols(PROTOCOLS) == {"async", "concat", "concatf"}
     assert parse_input_devices(DEVICES) == {"dshow", "gdigrab", "lavfi"}
@@ -105,4 +125,62 @@ def test_classify_failure(lines: list[str], kind: FailureKind) -> None:
 
 def test_summarize_prefers_error_lines() -> None:
     lines = ["[warning] slow", "[h264_nvenc @ 1] [error] No capable devices found", "[fatal] Conversion failed!"]
-    assert summarize(lines) == "[h264_nvenc @ 1] [error] No capable devices found | Conversion failed!"
+    assert summarize(lines) == "[h264_nvenc] No capable devices found"
+
+
+def test_summarize_finds_the_root_cause_of_a_failed_test_encode() -> None:
+    # FFmpeg 9 on a PC without an NVIDIA driver (-loglevel error, so no level tags)
+    lines = [
+        "[h264_nvenc @ 0000029a427425c0] Cannot load nvcuda.dll",
+        "[vost#0:0/h264_nvenc @ 0000029a427425c0] Error while opening encoder - maybe incorrect parameters",
+        "[vost#0:0/h264_nvenc @ 0000029a427425c0] Task finished with error: Invalid argument",
+        "[vost#0:0/h264_nvenc @ 0000029a427425c0] Terminating thread with error: Invalid argument",
+        "[out#0/null @ 0000029a42693d40] Nothing was written into output file, because at least one of its streams",
+    ]
+    assert summarize(lines, limit=2) == "[h264_nvenc] Cannot load nvcuda.dll"
+
+
+def test_summarize_keeps_the_reason_an_input_could_not_be_opened() -> None:
+    lines = [
+        "[Parsed_ddagrab_0 @ 0x55] [error] DuplicateOutput failed: 0x887a0004",
+        "[in#0 @ 0x56] [error] Error opening input: Function not implemented",
+        "[error] Error opening input file ddagrab=output_idx=0.",
+        "[fatal] Error opening input files: Function not implemented",
+    ]
+    assert summarize(lines) == (
+        "[Parsed_ddagrab_0] DuplicateOutput failed: 0x887a0004 | [in#0] Error opening input: Function not implemented"
+    )
+
+
+def test_summarize_falls_back_to_the_last_lines() -> None:
+    assert summarize(["[fatal] Conversion failed!"]) == "Conversion failed!"
+    assert summarize([]) == ""
+
+
+def test_probe_asks_ffmpeg_per_filter_when_the_listing_looks_wrong(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from jarvis.recorder import capabilities
+    from jarvis.recorder.ffmpeg import FFmpegInfo
+
+    asked: list[str] = []
+    empty = capabilities.Listing(frozenset(), frozenset(), frozenset(), frozenset())
+    monkeypatch.setattr(capabilities, "read_listing", lambda _ffmpeg: empty)
+    monkeypatch.setattr(capabilities, "filter_exists", lambda _ffmpeg, name: asked.append(name) or name == "ddagrab")
+    probe = capabilities.CapabilityProbe(FFmpegInfo(tmp_path / "ffmpeg", None, "9.1", "test"))
+    assert probe.has_filter("ddagrab") and probe.has_filter("ddagrab")
+    assert not probe.has_filter("gfxcapture")
+    assert asked == ["ddagrab", "gfxcapture"]  # answers are cached
+
+
+def test_probe_uses_a_plausible_listing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from jarvis.recorder import capabilities
+    from jarvis.recorder.ffmpeg import FFmpegInfo
+
+    names = frozenset({f"f{i}" for i in range(capabilities.MIN_PLAUSIBLE_FILTERS)} | {"ddagrab"})
+    monkeypatch.setattr(
+        capabilities, "read_listing", lambda _ffmpeg: capabilities.Listing(names, frozenset(), frozenset(), frozenset())
+    )
+    monkeypatch.setattr(capabilities, "filter_exists", lambda *_args: pytest.fail("should not be called"))
+    probe = capabilities.CapabilityProbe(FFmpegInfo(tmp_path / "ffmpeg", None, "9.1", "test"))
+    assert probe.has_filter("ddagrab") and not probe.has_filter("gfxcapture")
