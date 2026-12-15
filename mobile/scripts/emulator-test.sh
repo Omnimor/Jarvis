@@ -60,14 +60,24 @@ done
 if [ -z "$booted" ]; then
   echo "::error::The emulator did not finish booting in 10 minutes"; tail -80 "$OUT/emulator.log"; exit 1
 fi
+# System services keep starting for a while after sys.boot_completed ("cmd: Failure calling service
+# settings"), so setup commands are retried.
+device_setup() {
+  for _ in $(seq 1 20); do
+    if timeout 30 "$ADB" shell "$@"; then return 0; fi
+    sleep 3
+  done
+  echo "::error::'adb shell $*' kept failing"
+  return 1
+}
 timeout 30 "$ADB" shell getprop ro.build.version.release
 timeout 30 "$ADB" shell getconf PAGE_SIZE || true
-timeout 30 "$ADB" shell settings put global window_animation_scale 0
-timeout 30 "$ADB" shell settings put global transition_animation_scale 0
-timeout 30 "$ADB" shell settings put global animator_duration_scale 0
-timeout 30 "$ADB" shell settings put system screen_off_timeout 1800000
-timeout 30 "$ADB" shell svc power stayon true
-timeout 30 "$ADB" shell input keyevent 82
+device_setup settings put global window_animation_scale 0
+device_setup settings put global transition_animation_scale 0
+device_setup settings put global animator_duration_scale 0
+device_setup settings put system screen_off_timeout 1800000
+device_setup svc power stayon true
+device_setup input keyevent 82
 timeout 30 "$ADB" logcat -c || true
 "$ADB" logcat -v threadtime > "$OUT/logcat.txt" 2>&1 &
 LOGCAT_PID=$!
