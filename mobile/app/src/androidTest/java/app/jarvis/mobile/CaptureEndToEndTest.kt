@@ -109,6 +109,10 @@ class CaptureEndToEndTest {
         Log.i(TAG, "First clip: $firstFile")
         assertTrue("clip lasts ${firstFile.durationUs} µs", firstFile.durationUs in CLIP_SECONDS * 1_000_000L..(CLIP_SECONDS + 1) * 1_000_000L + 100_000)
         assertTrue("only ${firstFile.frames} frames", firstFile.frames >= CLIP_SECONDS * 5)
+        assertTrue(
+            "reported ${first.durationMs} ms, file ${firstFile.durationUs} µs",
+            kotlin.math.abs(first.durationMs * 1000 - firstFile.durationUs) < 150_000,
+        )
         checkMediaStoreEntry(first)
 
         // 2. While paused, clips are refused; after resuming, a clip only holds frames recorded since.

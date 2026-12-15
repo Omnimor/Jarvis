@@ -108,7 +108,8 @@ class CaptureEngine(
         handler.post {
             if (ended || paused) return@post
             paused = true
-            session?.attach(null)
+            session?.attach(null) // nothing is drawn for the encoder any more
+            encoder?.setSuspended(true) // and it does not repeat its last frame either
             JLog.i("Buffer paused")
             publish(CaptureStatus.PAUSED)
         }
@@ -123,6 +124,7 @@ class CaptureEngine(
             generation++
             encoder.generation = generation
             encoder.outputFormat?.let { formats[generation] = it }
+            encoder.setSuspended(false)
             session?.attach(encoder.surface)
             encoder.requestKeyFrame()
             JLog.i("Buffer resumed")
@@ -247,7 +249,7 @@ class CaptureEngine(
         }
         encoder = next
         session.resize(choice.size, densityDpi)
-        if (!paused) session.attach(next.surface)
+        if (paused) next.setSuspended(true) else session.attach(next.surface)
         publish(null)
     }
 

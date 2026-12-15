@@ -7,6 +7,7 @@ import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
@@ -91,14 +92,21 @@ class ClipSaver(
         }
         requireFreeSpace(bytes)
 
-        val durationUs = clip.durationUs(frameDurationUs)
+        val framePts = LongArray(clip.frameCount) { snapshot.ptsUs[clip.startIndex + it] }
+        val timing = ClipTiming.plan(
+            framePts,
+            requestedStartUs = endUs - request.lengthSeconds * 1_000_000L,
+            requestedEndUs = minOf(endUs, System.nanoTime() / 1000),
+            frameDurationUs = frameDurationUs,
+        )
+        val durationUs = timing.durationUs
         val stem = FileNamer.render(
             request.filenameTemplate,
             FileNamer.Context(request.appLabel, LocalDateTime.now(), durationUs / 1e6, request.source.token),
         )
         val target = MediaStoreClip.create(context.contentResolver, stem)
         try {
-            target.open().use { writeMp4(it.fileDescriptor, format, snapshot, clip, largestFrame) }
+            target.open().use { writeMp4(it.fileDescriptor, format, snapshot, clip, timing, largestFrame) }
             val (name, size) = target.publish()
             JLog.i("Saved $name: ${clip.frameCount} frames, ${durationUs / 1000} ms, $size bytes")
             return ClipOutcome.Saved(request, target.uri, name, durationUs / 1000, size)
@@ -123,7 +131,14 @@ class ClipSaver(
         }
     }
 
-    private fun writeMp4(fd: FileDescriptor, format: MediaFormat, snapshot: RingSnapshot, clip: ClipWindow.Clip, largestFrame: Int) {
+    private fun writeMp4(
+        fd: FileDescriptor,
+        format: MediaFormat,
+        snapshot: RingSnapshot,
+        clip: ClipWindow.Clip,
+        timing: ClipTiming.Plan,
+        largestFrame: Int,
+    ) {
         val muxer = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         try {
             val track = muxer.addTrack(format)
@@ -135,7 +150,13 @@ class ClipSaver(
                     throw ClipException("The replay buffer moved on before the clip was copied. Try a shorter clip.")
                 }
                 val flags = if (snapshot.keyFrames[i]) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                info.set(0, frame.remaining(), snapshot.ptsUs[i] - clip.startPtsUs, flags)
+                info.set(0, frame.remaining(), timing.ptsUs[i - clip.startIndex], flags)
+                muxer.writeSampleData(track, frame, info)
+            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                // An empty end-of-stream sample sets how long the last frame shows (documented for MP4).
+                frame.clear().limit(0)
+                info.set(0, 0, timing.endUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 muxer.writeSampleData(track, frame, info)
             }
             muxer.stop()

@@ -84,6 +84,19 @@ class VideoEncoder(
         }
     }
 
+    /**
+     * Suspended, the encoder drops every input frame, including the repeats of the last frame it would
+     * otherwise make on a still screen: nothing is encoded while capture is paused.
+     */
+    fun setSuspended(suspended: Boolean) {
+        if (released) return
+        try {
+            codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_SUSPEND, if (suspended) 1 else 0) })
+        } catch (e: IllegalStateException) {
+            JLog.w("Could not ${if (suspended) "suspend" else "resume"} the encoder", e)
+        }
+    }
+
     /** Stops and frees the encoder. Call on [handler]'s thread. */
     fun release() {
         if (released) return
