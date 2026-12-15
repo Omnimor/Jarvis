@@ -129,9 +129,9 @@ private fun StatusCard(state: CaptureState, actions: HomeActions) {
                 Text(label, style = MaterialTheme.typography.titleMedium)
             }
             state.info?.takeIf { state.status == CaptureStatus.RECORDING || state.status == CaptureStatus.PAUSED }?.let {
+                val kind = if (it.hardware) "hardware" else "software"
                 Text(
-                    "${it.width}×${it.height} · ${it.fps} fps · %.1f Mbps · ${it.encoderName} (${if (it.hardware) "hardware" else "software"})"
-                        .format(it.bitrate / 1e6),
+                    "${it.width}×${it.height} · ${it.fps} fps · " + "%.1f Mbps".format(it.bitrate / 1e6) + " · ${it.encoderName} ($kind)",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -230,9 +230,12 @@ private fun DebugCard(state: CaptureState, live: LiveStats?, actions: HomeAction
             } else {
                 val s = live.stats
                 val r = live.rates
-                lines += "Encoder fps: ${r?.let { "%.1f".format(it.fps) } ?: "…"} now, %.1f average".format(s.averageFps)
-                lines += "Bitrate: ${r?.let { "%.2f".format(it.bitrate / 1e6) } ?: "…"} Mbps now, %.2f average".format(s.averageBitrate / 1e6)
-                lines += "Jarvis CPU: ${r?.let { "%.1f".format(it.cpuPercent) } ?: "…"}% now, %.1f%% average (of one core)".format(s.averageCpuPercent)
+                val fpsNow = r?.let { "%.1f".format(it.fps) } ?: "…"
+                val bitrateNow = r?.let { "%.2f".format(it.bitrate / 1e6) } ?: "…"
+                lines += "Encoder fps: $fpsNow now, " + "%.1f average".format(s.averageFps)
+                lines += "Bitrate: $bitrateNow Mbps now, " + "%.2f average".format(s.averageBitrate / 1e6)
+                val cpuNow = r?.let { "%.1f%%".format(it.cpuPercent) } ?: "…"
+                lines += "Jarvis CPU: $cpuNow now, " + "%.1f%% average (of one core)".format(s.averageCpuPercent)
                 lines += "Buffer RAM: %.1f of %.1f MB (%s), %.1f s held".format(
                     s.ring.usedBytes / 1e6,
                     s.ring.capacityBytes / 1e6,

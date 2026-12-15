@@ -29,6 +29,7 @@ import app.jarvis.mobile.service.SavedClip
 import app.jarvis.mobile.settings.CaptureMode
 import app.jarvis.mobile.settings.QualityPreset
 import app.jarvis.mobile.settings.Settings
+import app.jarvis.mobile.ui.MainActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -101,6 +102,15 @@ class CaptureEndToEndTest {
         }
         val info = assertNotNull(graph.captureState.value.info)
         Log.i(TAG, "Recording with ${info.encoderName} at ${info.width}x${info.height} ${info.fps} fps")
+
+        // The home screen shows the live numbers while recording (and does not crash doing so).
+        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val debugLine = device.wait(Until.findObject(By.textStartsWith("Encoder fps:")), 10_000)
+        assertNotNull(debugLine)
+        SystemClock.sleep(2_500) // a few refreshes of the numbers
+        assertNotNull(device.findObject(By.textStartsWith("Jarvis CPU:")))
+        context.startActivity(Intent(context, TestPatternActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        device.waitForIdle()
 
         // 1. Record more than a clip's length of moving content, then press Clip in the notification.
         SystemClock.sleep((CLIP_SECONDS + 4) * 1000L)

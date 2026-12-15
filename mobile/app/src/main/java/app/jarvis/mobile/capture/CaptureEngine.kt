@@ -305,20 +305,27 @@ class CaptureEngine(
         if (keyFrame) keyFramesEncoded.incrementAndGet()
     }
 
+    // Restarting the encoder happens after the callback has returned: a codec should not be released
+    // from inside its own callback.
+
     override fun onReorderedFrames(encoder: VideoEncoder) {
-        if (encoder !== this.encoder || ended) return
-        JLog.w("${encoder.choice.codecName} produced B-frames although none were asked for; switching to Baseline profile")
-        reconfigure(EncoderSelector.withoutBFrames(encoder.choice))
+        handler.post {
+            if (encoder !== this.encoder || ended) return@post
+            JLog.w("${encoder.choice.codecName} produced B-frames although none were asked for; switching to Baseline profile")
+            reconfigure(EncoderSelector.withoutBFrames(encoder.choice))
+        }
     }
 
     override fun onEncoderError(encoder: VideoEncoder, error: Exception) {
-        if (encoder !== this.encoder || ended) return
-        encoderFailures++
-        JLog.e("Encoder error #$encoderFailures", error)
-        if (encoderFailures <= MAX_ENCODER_RESTARTS) {
-            reconfigure(encoder.choice)
-        } else {
-            endCapture(EndReason("The video encoder keeps failing: ${error.message}", isError = true))
+        handler.post {
+            if (encoder !== this.encoder || ended) return@post
+            encoderFailures++
+            JLog.e("Encoder error #$encoderFailures", error)
+            if (encoderFailures <= MAX_ENCODER_RESTARTS) {
+                reconfigure(encoder.choice)
+            } else {
+                endCapture(EndReason("The video encoder keeps failing: ${error.message}", isError = true))
+            }
         }
     }
 
