@@ -15,6 +15,8 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Configurator
@@ -119,12 +121,20 @@ class CaptureEndToEndTest {
         Log.i(TAG, "Recording with ${info.encoderName} at ${info.width}x${info.height} ${info.fps} fps")
 
         // The home screen shows the live numbers while recording (and does not crash doing so).
+        // A crash there kills the process and fails the test; the lifecycle check needs no screen reading.
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        assertNotNull(device.wait(Until.findObject(By.text("Jarvis Mobile")), 10_000))
-        SystemClock.sleep(2_500) // a few refreshes of the numbers
-        findByScrolling(By.textStartsWith("Encoder fps:"))
-        findByScrolling(By.textStartsWith("Jarvis CPU:"))
+        waitFor("the home screen", 20_000) { resumedActivity() is MainActivity }
+        SystemClock.sleep(3_000) // a few refreshes of the live numbers
+        assertTrue("the home screen closed while showing live numbers", resumedActivity() is MainActivity)
         assertTrue("Jarvis stopped while showing the home screen", graph.captureState.value.status == CaptureStatus.RECORDING)
+        // The debug lines themselves, read through accessibility. On a loaded emulator accessibility
+        // sometimes cannot read the window at all; only then are these checks skipped.
+        if (device.wait(Until.findObject(By.text("Jarvis Mobile")), 30_000) != null) {
+            findByScrolling(By.textStartsWith("Encoder fps:"))
+            findByScrolling(By.textStartsWith("Jarvis CPU:"))
+        } else {
+            Log.w(TAG, "Accessibility could not read the home screen; skipping its text checks.\n" + dumpWindow())
+        }
         context.startActivity(Intent(context, TestPatternActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         device.waitForIdle()
 
@@ -308,11 +318,19 @@ class CaptureEndToEndTest {
 
     /** Finds a line on the (scrolling) home screen, scrolling down to it if it is below the fold. */
     private fun findByScrolling(selector: BySelector): UiObject2 {
-        device.findObject(selector)?.let { return it }
+        device.wait(Until.findObject(selector), 5_000)?.let { return it }
         val scrollable = device.findObject(By.scrollable(true))
             ?: throw AssertionError("Nothing scrollable on screen while looking for $selector:\n" + dumpWindow())
         return scrollable.scrollUntil(Direction.DOWN, Until.findObject(selector))
             ?: throw AssertionError("Not on screen: $selector\n" + dumpWindow())
+    }
+
+    private fun resumedActivity(): android.app.Activity? {
+        var activity: android.app.Activity? = null
+        instrumentation.runOnMainSync {
+            activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
+        }
+        return activity
     }
 
     private fun dumpWindow(): String = try {

@@ -31,13 +31,18 @@ if ! "$SDK/emulator/emulator" -list-avds | grep -qx jarvis-test; then
   ls -la "$ANDROID_AVD_HOME" "$HOME/.android" "$HOME/.config/.android" 2>&1 || true
   exit 1
 fi
+# Some images come with a data partition too small to install the (debug, unshrunk) APK next to
+# the preinstalled apps ("Requested internal only, but not enough space").
+CONFIG="$ANDROID_AVD_HOME/jarvis-test.avd/config.ini"
+sed -i '/^disk.dataPartition.size=/d' "$CONFIG"
+echo "disk.dataPartition.size=6G" >> "$CONFIG"
 ls -l /dev/kvm || echo "::warning::/dev/kvm is missing: the emulator will be very slow"
 "$SDK/emulator/emulator" -accel-check || true
 echo "::endgroup::"
 
 echo "::group::Boot the emulator"
 "$SDK/emulator/emulator" -avd jarvis-test -no-window -no-audio -no-boot-anim -no-snapshot \
-  -gpu swiftshader_indirect -camera-back none -camera-front none -memory 3072 -cores 2 \
+  -gpu swiftshader_indirect -camera-back none -camera-front none -memory 3072 -cores 3 \
   > "$OUT/emulator.log" 2>&1 &
 EMULATOR_PID=$!
 LOGCAT_PID=""
@@ -72,6 +77,7 @@ device_setup() {
 }
 timeout 30 "$ADB" shell getprop ro.build.version.release
 timeout 30 "$ADB" shell getconf PAGE_SIZE || true
+timeout 30 "$ADB" shell df -h /data || true
 device_setup settings put global window_animation_scale 0
 device_setup settings put global transition_animation_scale 0
 device_setup settings put global animator_duration_scale 0

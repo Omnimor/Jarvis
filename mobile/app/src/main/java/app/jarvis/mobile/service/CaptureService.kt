@@ -50,6 +50,9 @@ class CaptureService : Service(), CaptureEngine.Listener {
     private var inForeground = false
     private var screenOffRegistered = false
 
+    private val refreshNotification = Runnable {
+        if (inForeground) graph.notifications.showCapture(graph.captureState.value)
+    }
     private val consentTimeout = Runnable {
         if (engine == null) {
             JLog.w("No answer from the screen-capture dialog; giving up")
@@ -237,6 +240,12 @@ class CaptureService : Service(), CaptureEngine.Listener {
     private fun goForeground(type: Int): Boolean = try {
         ServiceCompat.startForeground(this, NotificationController.ID_CAPTURE, graph.notifications.capture(graph.captureState.value), type)
         inForeground = true
+        // Android posts the startForeground() notification later, from its own thread. On a busy phone
+        // that post can land after a newer notify() and bring back a stale notification (for example
+        // "Starting…" without buttons while recording), so re-post the current one a little later.
+        main.removeCallbacks(refreshNotification)
+        main.postDelayed(refreshNotification, NOTIFICATION_REFRESH_MS)
+        main.postDelayed(refreshNotification, NOTIFICATION_REFRESH_MS * 3)
         true
     } catch (e: Exception) {
         // ForegroundServiceStartNotAllowedException, SecurityException (type not allowed right now), ...
@@ -249,6 +258,7 @@ class CaptureService : Service(), CaptureEngine.Listener {
     }
 
     private fun finish() {
+        main.removeCallbacks(refreshNotification)
         unregisterScreenOff()
         if (inForeground) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -293,6 +303,7 @@ class CaptureService : Service(), CaptureEngine.Listener {
         private const val EXTRA_RESULT_DATA = "app.jarvis.mobile.extra.RESULT_DATA"
         private const val EXTRA_MESSAGE = "app.jarvis.mobile.extra.MESSAGE"
         private const val CONSENT_TIMEOUT_MS = 3 * 60 * 1000L
+        private const val NOTIFICATION_REFRESH_MS = 1_000L
 
         fun prepareIntent(context: Context): Intent = Intent(context, CaptureService::class.java).setAction(ACTION_PREPARE)
 
