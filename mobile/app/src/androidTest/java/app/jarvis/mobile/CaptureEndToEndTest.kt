@@ -1,0 +1,267 @@
+package app.jarvis.mobile
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.ContentUris
+import android.content.Intent
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.util.Log
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.LargeTest
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import app.jarvis.mobile.buffer.MediaStoreClip
+import app.jarvis.mobile.buffer.TriggerSource
+import app.jarvis.mobile.capture.CaptureActivity
+import app.jarvis.mobile.capture.CaptureEngine
+import app.jarvis.mobile.debug.TestPatternActivity
+import app.jarvis.mobile.service.CaptureService
+import app.jarvis.mobile.service.CaptureStatus
+import app.jarvis.mobile.service.SavedClip
+import app.jarvis.mobile.settings.CaptureMode
+import app.jarvis.mobile.settings.QualityPreset
+import app.jarvis.mobile.settings.Settings
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.regex.Pattern
+
+/**
+ * The whole phase-1 pipeline on an emulator: Android's real screen-capture dialog, a moving test
+ * pattern, the notification's Clip button, and the MP4 that lands in MediaStore.
+ *
+ * Emulators have no hardware video encoder, so the test allows the software one ([TestHooks]).
+ */
+@RunWith(AndroidJUnit4::class)
+@LargeTest
+class CaptureEndToEndTest {
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val device = UiDevice.getInstance(instrumentation)
+    private val graph get() = context.graph
+    private val savedUris = mutableListOf<Uri>()
+
+    @Before
+    fun setUp() {
+        TestHooks.allowSoftwareEncoder = true
+        if (Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        runBlocking {
+            graph.settings.update {
+                it.copy(
+                    clipSeconds = CLIP_SECONDS,
+                    postTriggerSeconds = 0,
+                    cooldownSeconds = 0,
+                    quality = QualityPreset.BATTERY_SAVER,
+                    captureMode = CaptureMode.ENTIRE_SCREEN,
+                )
+            }
+        }
+        waitFor("settings to load", 5_000) { graph.settings.current.value.clipSeconds == CLIP_SECONDS }
+        device.wakeUp()
+        device.executeShellCommand("wm dismiss-keyguard")
+    }
+
+    @After
+    fun tearDown() {
+        if (graph.captureState.value.status != CaptureStatus.IDLE) {
+            context.startService(CaptureService.actionIntent(context, CaptureService.ACTION_STOP))
+            waitFor("capture to stop", 20_000) { graph.captureState.value.status == CaptureStatus.IDLE }
+        }
+        savedUris.forEach { context.contentResolver.delete(it, null, null) }
+        runBlocking { graph.settings.update { Settings() } }
+        TestHooks.allowSoftwareEncoder = false
+    }
+
+    @Test
+    fun replayBufferSavesClipsFromTheNotificationAndHonoursPause() {
+        context.startActivity(Intent(context, TestPatternActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        device.waitForIdle()
+        context.startActivity(CaptureActivity.intent(context, CaptureMode.ENTIRE_SCREEN))
+        acceptScreenCaptureDialog()
+        waitFor("recording to start", 30_000) {
+            val state = graph.captureState.value
+            if (state.message?.isError == true) fail("Capture failed: ${state.message.text}")
+            state.status == CaptureStatus.RECORDING
+        }
+        val info = assertNotNull(graph.captureState.value.info)
+        Log.i(TAG, "Recording with ${info.encoderName} at ${info.width}x${info.height} ${info.fps} fps")
+
+        // 1. Record more than a clip's length of moving content, then press Clip in the notification.
+        SystemClock.sleep((CLIP_SECONDS + 4) * 1000L)
+        val first = clipAndWait { pressNotificationAction("Clip") }
+        val firstFile = checkMp4(first)
+        Log.i(TAG, "First clip: $firstFile")
+        assertTrue("clip lasts ${firstFile.durationUs} µs", firstFile.durationUs in CLIP_SECONDS * 1_000_000L..(CLIP_SECONDS + 1) * 1_000_000L + 100_000)
+        assertTrue("only ${firstFile.frames} frames", firstFile.frames >= CLIP_SECONDS * 5)
+        checkMediaStoreEntry(first)
+
+        // 2. While paused, clips are refused; after resuming, a clip only holds frames recorded since.
+        graph.engine!!.pause()
+        waitFor("pause", 5_000) { graph.captureState.value.status == CaptureStatus.PAUSED }
+        val refused = graph.engine!!.requestClip(TriggerSource.APP_BUTTON)
+        assertTrue("clip while paused: $refused", refused is CaptureEngine.ClipAnswer.Rejected)
+        SystemClock.sleep(2_000)
+        graph.engine!!.resume()
+        waitFor("resume", 5_000) { graph.captureState.value.status == CaptureStatus.RECORDING }
+        SystemClock.sleep(4_000)
+        val second = clipAndWait {
+            assertEquals(CaptureEngine.ClipAnswer.Accepted, graph.engine!!.requestClip(TriggerSource.APP_BUTTON))
+        }
+        val secondFile = checkMp4(second)
+        Log.i(TAG, "Clip after resume: $secondFile")
+        assertTrue("clip after resume lasts ${secondFile.durationUs} µs", secondFile.durationUs in 2_000_000L..5_500_000L)
+
+        // 3. Stop from the notification.
+        pressNotificationAction("Stop")
+        waitFor("capture to stop", 20_000) { graph.captureState.value.status == CaptureStatus.IDLE }
+        assertTrue(graph.engine == null)
+    }
+
+    private fun clipAndWait(trigger: () -> Unit): SavedClip {
+        val before = graph.captureState.value.lastClip
+        trigger()
+        waitFor("the clip to be saved", 30_000) {
+            val state = graph.captureState.value
+            if (state.message?.isError == true) fail(state.message.text)
+            state.lastClip != null && state.lastClip != before
+        }
+        val clip = graph.captureState.value.lastClip!!
+        savedUris += Uri.parse(clip.uri)
+        return clip
+    }
+
+    private data class Mp4(val mime: String, val width: Int, val height: Int, val durationUs: Long, val frames: Int, val firstIsKeyFrame: Boolean)
+
+    private fun checkMp4(clip: SavedClip): Mp4 {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(context, Uri.parse(clip.uri), null)
+            assertEquals("tracks", 1, extractor.trackCount)
+            val format = extractor.getTrackFormat(0)
+            extractor.selectTrack(0)
+            val firstIsKey = extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+            var frames = 0
+            do {
+                frames++
+            } while (extractor.advance())
+            val mp4 = Mp4(
+                mime = format.getString(MediaFormat.KEY_MIME)!!,
+                width = format.getInteger(MediaFormat.KEY_WIDTH),
+                height = format.getInteger(MediaFormat.KEY_HEIGHT),
+                durationUs = format.getLong(MediaFormat.KEY_DURATION),
+                frames = frames,
+                firstIsKeyFrame = firstIsKey,
+            )
+            assertEquals(MediaFormat.MIMETYPE_VIDEO_AVC, mp4.mime)
+            assertTrue("the clip must start with a keyframe", mp4.firstIsKeyFrame)
+            return mp4
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun checkMediaStoreEntry(clip: SavedClip) {
+        val projection = arrayOf(
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.IS_PENDING,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+        )
+        context.contentResolver.query(Uri.parse(clip.uri), projection, null, null, null).use { cursor ->
+            assertNotNull(cursor)
+            assertTrue(cursor!!.moveToFirst())
+            assertEquals(MediaStoreClip.RELATIVE_DIR + "/", cursor.getString(0))
+            assertEquals(0, cursor.getInt(1))
+            assertEquals("video/mp4", cursor.getString(2))
+            assertTrue(cursor.getString(3), cursor.getString(3).startsWith("Screen_") && cursor.getString(3).endsWith(".mp4"))
+        }
+        assertTrue(ContentUris.parseId(Uri.parse(clip.uri)) > 0)
+    }
+
+    /** Clicks the start button of Android's screen-capture dialog; its wording differs between versions. */
+    private fun acceptScreenCaptureDialog() {
+        val candidates: List<BySelector> = listOf(
+            By.res("android:id/button1"),
+            By.res("com.android.systemui:id/button1"),
+            By.text(Pattern.compile("(?i)^(start|start now|share screen|start recording|share)$")),
+        )
+        val deadline = SystemClock.uptimeMillis() + 20_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            for (selector in candidates) {
+                val button = device.findObject(selector)
+                if (button != null && button.isEnabled) {
+                    Log.i(TAG, "Pressing '${button.text}' (${button.resourceName}) in the screen-capture dialog")
+                    button.click()
+                    return
+                }
+            }
+            SystemClock.sleep(250)
+        }
+        fail("The screen-capture dialog did not appear:\n" + dumpWindow())
+    }
+
+    /**
+     * Presses a button of Jarvis' notification in the shade. If the shade shows the notification
+     * collapsed, falls back to sending that button's PendingIntent, which is exactly what a press does.
+     */
+    private fun pressNotificationAction(label: String) {
+        device.openNotification()
+        val button = device.wait(Until.findObject(By.text(Pattern.compile("(?i)^${Pattern.quote(label)}$"))), 8_000)
+        if (button != null) {
+            Log.i(TAG, "Pressing '$label' in the notification shade")
+            button.click()
+        } else {
+            Log.w(TAG, "'$label' not visible in the shade; sending the notification action directly")
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val action = manager.activeNotifications
+                .firstOrNull { it.id == 1 }
+                ?.notification?.actions?.firstOrNull { it.title.toString().equals(label, ignoreCase = true) }
+            if (action == null) fail("Jarvis' notification has no '$label' button")
+            action!!.actionIntent.send()
+        }
+        SystemClock.sleep(500)
+        device.pressBack()
+    }
+
+    private fun dumpWindow(): String = try {
+        device.executeShellCommand("uiautomator dump /dev/tty")
+    } catch (e: Exception) {
+        "(no window dump: ${e.message})"
+    }
+
+    private fun waitFor(what: String, timeoutMs: Long, condition: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (!condition()) {
+            if (SystemClock.uptimeMillis() > deadline) {
+                fail("Timed out waiting for $what. State: ${graph.captureState.value}\nRecent log:\n" + JLog.recent().takeLast(30).joinToString("\n"))
+            }
+            SystemClock.sleep(100)
+        }
+    }
+
+    private fun <T> assertNotNull(value: T?): T {
+        org.junit.Assert.assertNotNull(value)
+        return value!!
+    }
+
+    private companion object {
+        const val TAG = "JarvisE2E"
+        const val CLIP_SECONDS = 10
+    }
+}

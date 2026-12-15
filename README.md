@@ -8,6 +8,8 @@ as an MP4.
 > automatic fallback work too. Audio, voice triggers, the tray app and the settings window arrive in the next phases
 > (see [Roadmap](#roadmap)).
 
+**Android:** Jarvis Mobile, the Android version, lives in [`mobile/`](mobile/README.md).
+
 ## Requirements
 
 - Windows 10 or 11 (64-bit). Windows 10 2004 or newer is recommended.

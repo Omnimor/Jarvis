@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jarvis</string>
+
+    <string name="channel_capture">Replay buffer</string>
+    <string name="channel_capture_description">Shown while Jarvis records the replay buffer, with Clip, Pause and Stop buttons.</string>
+    <string name="channel_clips">Saved clips</string>
+    <string name="channel_clips_description">A short message when a clip has been saved or could not be saved.</string>
+
+    <string name="notif_waiting_title">Waiting for screen capture permission…</string>
+    <string name="notif_waiting_text">Answer Android\'s screen-capture dialog to start the replay buffer.</string>
+    <string name="notif_starting_title">Starting the replay buffer…</string>
+    <string name="notif_recording_title">Recording buffer</string>
+    <string name="notif_recording_text">Last %1$d s · %2$dp %3$d fps</string>
+    <string name="notif_content_hidden">Captured app not visible</string>
+    <string name="notif_saving">Saving clip…</string>
+    <string name="notif_paused_title">Paused</string>
+    <string name="notif_paused_text">Nothing is recorded until you resume.</string>
+    <string name="notif_stopping_title">Saving clips, then stopping…</string>
+    <string name="notif_clip_saved_title">Clip saved (%1$d s)</string>
+    <string name="notif_clip_failed_title">Clip not saved</string>
+
+    <string name="action_clip">Clip</string>
+    <string name="action_pause">Pause buffer</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_stop">Stop</string>
+</resources>
