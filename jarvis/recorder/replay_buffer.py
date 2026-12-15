@@ -23,7 +23,7 @@ from jarvis.config.schema import CaptureMode, CaptureTarget, VideoSettings
 from jarvis.core.clock import ClockJumpDetector, monotonic, wall_time
 from jarvis.core.errors import RecorderError
 from jarvis.core.events import EventBus, Notice, RecorderStateChanged, Severity
-from jarvis.core.logging_setup import ffmpeg_logger
+from jarvis.core.logging_setup import SHOWN_TO_USER, ffmpeg_logger
 from jarvis.platform import MonitorInfo, WindowInfo
 from jarvis.recorder.capabilities import CapabilityProbe
 from jarvis.recorder.capture import CaptureSpec, CaptureUnavailableError, build_capture, capture_chain
@@ -517,7 +517,7 @@ class ReplayBuffer:
             return  # we asked it to stop (stall, restart, pause)
         kind = classify_failure(tail)
         detail = summarize(tail) or f"exit code {code}"
-        log.warning("Recorder exited (code %s, %s): %s", code, kind.value, detail)
+        log.warning("Recorder exited (code %s, %s): %s", code, kind.value, detail, extra=SHOWN_TO_USER)
         if kind is FailureKind.OUTPUT_CHANGED:
             self._schedule_start(0.5)
             return
@@ -562,7 +562,7 @@ class ReplayBuffer:
         delay = BACKOFF_S[min(self._backoff_step, len(BACKOFF_S) - 1)]
         self._backoff_step += 1
         self._schedule_start(delay)
-        self._set_state(RecorderState.STARTING, f"restarting in {delay:.0f} s after a recorder error")
+        self._set_state(RecorderState.STARTING, f"restarting in {delay:.0f} s after a recorder error: {detail}")
 
     def _schedule_start(self, delay: float) -> None:
         with self._lock:
@@ -570,7 +570,7 @@ class ReplayBuffer:
         self._wake.set()
 
     def _fail(self, message: str, *, retry_s: float, hint: str | None = None) -> None:
-        log.error("%s", message)
+        log.error("%s", message, extra=SHOWN_TO_USER)
         self._set_state(RecorderState.ERROR, message)
         self._bus.publish(Notice(Severity.ERROR, message, hint))
         with self._lock:
@@ -580,7 +580,7 @@ class ReplayBuffer:
         if key in self._warned:
             return
         self._warned.add(key)
-        log.warning("%s", message)
+        log.warning("%s", message, extra=SHOWN_TO_USER)
         self._bus.publish(Notice(Severity.WARNING, message))
 
     def _end_session(self, session: _Session) -> None:

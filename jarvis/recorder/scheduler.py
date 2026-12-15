@@ -23,6 +23,7 @@ from jarvis.config.schema import AppConfig, Codec, EncoderChoice
 from jarvis.core.clock import monotonic, wall_time
 from jarvis.core.errors import JarvisError
 from jarvis.core.events import ClipFailed, ClipQueued, ClipSaved, EventBus
+from jarvis.core.logging_setup import SHOWN_TO_USER
 from jarvis.core.triggers import TriggerRequest
 from jarvis.recorder.command import gop_frames
 from jarvis.recorder.encoders import encoder_args, spec
@@ -125,7 +126,7 @@ class SaveScheduler:
             try:
                 self._process(job)
             except JarvisError as exc:
-                log.warning("Clip %d failed: %s", job.id, exc)
+                log.warning("Clip %d failed: %s", job.id, exc, extra=SHOWN_TO_USER)
                 self._bus.publish(ClipFailed(job.id, job.request.source.value, exc.user_message))
             except Exception as exc:
                 log.exception("Clip %d failed unexpectedly", job.id)

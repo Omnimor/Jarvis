@@ -18,6 +18,14 @@ BACKUP_COUNT = 5
 
 _MARKER = "_jarvis_handler"
 
+# ``log.warning(..., extra=SHOWN_TO_USER)``: the user is told about this another way (a Notice event,
+# printed by the CLI and later shown by the tray app), so the console log handler skips it.
+SHOWN_TO_USER = {"jarvis_shown_to_user": True}
+
+
+def _not_shown_to_user(record: logging.LogRecord) -> bool:
+    return not getattr(record, "jarvis_shown_to_user", False)
+
 
 def _tag(handler: logging.Handler) -> logging.Handler:
     setattr(handler, _MARKER, True)
@@ -57,6 +65,7 @@ def setup_logging(
         stream_handler = logging.StreamHandler(sys.stderr)
         stream_handler.setLevel(_level(console_level))
         stream_handler.setFormatter(logging.Formatter(CONSOLE_FORMAT))
+        stream_handler.addFilter(_not_shown_to_user)
         root.addHandler(_tag(stream_handler))
     return log_file
 
