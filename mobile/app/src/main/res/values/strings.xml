@@ -3,10 +3,16 @@
     <string name="app_name">Jarvis</string>
 
     <string name="channel_capture">Replay buffer</string>
-    <string name="channel_capture_description">Shown while Jarvis records the replay buffer, with Clip, Pause and Stop buttons.</string>
+    <string name="channel_capture_description">Shown while a game is open or Jarvis records the replay buffer, with Start, Clip, Pause and Stop buttons.</string>
+    <string name="channel_watching">Watching for games</string>
+    <string name="channel_watching_description">Android requires this notification while Jarvis waits in the background for a game to open.</string>
     <string name="channel_clips">Saved clips</string>
     <string name="channel_clips_description">A short message when a clip has been saved or could not be saved.</string>
 
+    <string name="notif_watching_title">Watching for games</string>
+    <string name="notif_watching_text">Jarvis gets ready when a game opens.</string>
+    <string name="notif_armed_title">Armed: tap to start</string>
+    <string name="notif_armed_text">Start the replay buffer for %1$s.</string>
     <string name="notif_waiting_title">Waiting for screen capture permission…</string>
     <string name="notif_waiting_text">Answer Android\'s screen-capture dialog to start the replay buffer.</string>
     <string name="notif_starting_title">Starting the replay buffer…</string>
@@ -16,12 +22,20 @@
     <string name="notif_saving">Saving clip…</string>
     <string name="notif_paused_title">Paused</string>
     <string name="notif_paused_text">Nothing is recorded until you resume.</string>
+    <string name="notif_paused_hidden_text">The game is not in front. Recording resumes when it is back; it stops if it stays away.</string>
     <string name="notif_stopping_title">Saving clips, then stopping…</string>
     <string name="notif_clip_saved_title">Clip saved (%1$d s)</string>
     <string name="notif_clip_failed_title">Clip not saved</string>
 
+    <string name="action_start">Start</string>
+    <string name="action_not_now">Not now</string>
+    <string name="action_turn_off">Turn off</string>
     <string name="action_clip">Clip</string>
     <string name="action_pause">Pause buffer</string>
     <string name="action_resume">Resume</string>
     <string name="action_stop">Stop</string>
+
+    <string name="bubble_armed">Jarvis: tap to start the replay buffer, long-press for options</string>
+    <string name="bubble_recording">Jarvis: long-press to clip, tap for controls</string>
+    <string name="bubble_idle">Jarvis: tap for controls</string>
 </resources>

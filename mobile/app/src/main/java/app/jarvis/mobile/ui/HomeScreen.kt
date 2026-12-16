@@ -2,6 +2,7 @@
 
 package app.jarvis.mobile.ui
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +29,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +40,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import app.jarvis.mobile.power.EngineStats
 import app.jarvis.mobile.power.LiveRates
+import app.jarvis.mobile.service.ArmState
 import app.jarvis.mobile.service.CaptureState
 import app.jarvis.mobile.service.CaptureStatus
 import app.jarvis.mobile.service.SavedClip
@@ -48,6 +52,13 @@ data class LiveStats(val stats: EngineStats, val rates: LiveRates?)
 
 class HomeActions(
     val openNotificationSettings: () -> Unit,
+    val autoArm: (Boolean) -> Unit,
+    val grantUsageAccess: () -> Unit,
+    val grantOverlay: () -> Unit,
+    val allowBackground: () -> Unit,
+    val openAppInfo: () -> Unit,
+    val openApps: () -> Unit,
+    val openSettings: () -> Unit,
     val start: () -> Unit,
     val clip: () -> Unit,
     val pause: () -> Unit,
@@ -61,7 +72,15 @@ class HomeActions(
 )
 
 @Composable
-fun HomeScreen(state: CaptureState, settings: Settings, live: LiveStats?, notificationsAllowed: Boolean, actions: HomeActions) {
+fun HomeScreen(
+    state: CaptureState,
+    arm: ArmState,
+    settings: Settings,
+    live: LiveStats?,
+    permissions: PermissionState,
+    notificationsAllowed: Boolean,
+    actions: HomeActions,
+) {
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -73,16 +92,17 @@ fun HomeScreen(state: CaptureState, settings: Settings, live: LiveStats?, notifi
         ) {
             Text("Jarvis Mobile", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Keeps the last ${settings.clipSeconds} s of your screen in memory and saves them as a clip " +
-                    "when you tap Clip. Clips go to Movies/Jarvis.",
+                "Keeps the last ${settings.clipSeconds} s of your game in memory and saves them as a clip when you " +
+                    "long-press the bubble or tap Clip. Clips go to Movies/Jarvis.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (!notificationsAllowed) NotificationsOffCard(actions)
+            GamesCard(settings, arm, permissions, actions)
             StatusCard(state, actions)
             OptionsCard(settings, editable = state.status == CaptureStatus.IDLE, actions)
             state.lastClip?.let { LastClipCard(it, actions) }
-            DebugCard(state, live, actions)
+            DebugCard(state, arm, live, actions)
             Text(
                 "Android asks for permission every time screen capture starts; apps cannot skip this. " +
                     "Choose \"one app\" and pick your game: then notifications and Jarvis itself never appear in clips.",
@@ -108,6 +128,81 @@ private fun NotificationsOffCard(actions: HomeActions) {
             )
             FilledTonalButton(onClick = actions.openNotificationSettings) { Text("Turn on notifications") }
         }
+    }
+}
+
+@Composable
+private fun GamesCard(settings: Settings, arm: ArmState, permissions: PermissionState, actions: HomeActions) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Start with games", style = MaterialTheme.typography.titleSmall)
+                    val status = when {
+                        !settings.autoArm -> "Off: start the replay buffer yourself below."
+                        !permissions.usageAccess -> "Needs Usage access to see when a game opens."
+                        arm.armed != null -> "Armed for ${arm.armed.label}: tap the bubble or the notification to start."
+                        arm.watching -> "Watching for games."
+                        else -> "Starting…"
+                    }
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = settings.autoArm, onCheckedChange = actions.autoArm)
+            }
+            if (settings.autoArm) {
+                if (!permissions.usageAccess) {
+                    PermissionRow(
+                        "Usage access (required)",
+                        "Lets Jarvis see which app is in front, so it gets ready when a game opens. Jarvis checks every " +
+                            "few seconds while the screen is on and keeps nothing.",
+                        "Allow",
+                        actions.grantUsageAccess,
+                    )
+                }
+                if (!permissions.overlay) {
+                    PermissionRow(
+                        "Display over other apps (for the bubble)",
+                        "The floating clip button over your game. Without it, use the notification.",
+                        "Allow",
+                        actions.grantOverlay,
+                    )
+                }
+                if ((!permissions.usageAccess || !permissions.overlay) && Build.VERSION.SDK_INT >= 33) {
+                    PermissionRow(
+                        "Switch greyed out, or \"Restricted setting\"?",
+                        "Android 15 and newer block these two switches for apps installed from a file. Try the switch " +
+                            "once, then open Jarvis' app info, tap ⋮ (top right), choose \"Allow restricted settings\" " +
+                            "and try again.",
+                        "App info",
+                        actions.openAppInfo,
+                    )
+                }
+                if (!permissions.batteryUnrestricted) {
+                    PermissionRow(
+                        "Run in the background (optional)",
+                        "Stops Android, and Samsung's \"sleeping apps\", from closing Jarvis while it waits for a game. " +
+                            "Waiting costs very little battery: no recording happens until you start it.",
+                        "Allow",
+                        actions.allowBackground,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = actions.openApps) { Text("Games & apps") }
+                OutlinedButton(onClick = actions.openSettings) { Text("Settings") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionRow(title: String, reason: String, button: String, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        TextButton(onClick = onClick) { Text(button) }
     }
 }
 
@@ -146,7 +241,7 @@ private fun StatusCard(state: CaptureState, actions: HomeActions) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (state.status) {
-                    CaptureStatus.IDLE -> Button(onClick = actions.start) { Text("Start replay buffer") }
+                    CaptureStatus.IDLE -> Button(onClick = actions.start) { Text("Start replay buffer now") }
                     CaptureStatus.RECORDING -> {
                         Button(onClick = actions.clip) { Text("Clip now") }
                         FilledTonalButton(onClick = actions.pause) { Text("Pause") }
@@ -220,11 +315,12 @@ private fun LastClipCard(clip: SavedClip, actions: HomeActions) {
 }
 
 @Composable
-private fun DebugCard(state: CaptureState, live: LiveStats?, actions: HomeActions) {
+private fun DebugCard(state: CaptureState, arm: ArmState, live: LiveStats?, actions: HomeActions) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Debug", style = MaterialTheme.typography.titleSmall)
             val lines = mutableListOf<String>()
+            lines += "Watching: ${if (arm.watching) "yes" else "no"} · in front: ${arm.foreground ?: "?"} · armed: ${arm.armed?.label ?: "no"}"
             if (live == null) {
                 lines += "Start the replay buffer to see live numbers."
             } else {

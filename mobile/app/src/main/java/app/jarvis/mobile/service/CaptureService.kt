@@ -23,16 +23,18 @@ import app.jarvis.mobile.buffer.ClipOutcome
 import app.jarvis.mobile.buffer.TriggerSource
 import app.jarvis.mobile.capture.CaptureEngine
 import app.jarvis.mobile.graph
+import app.jarvis.mobile.settings.CaptureMode
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
  * The foreground service that owns screen capture, the encoder and the replay buffer (through
- * [CaptureEngine]), with the ongoing notification and its Clip / Pause buffer / Stop buttons.
+ * [CaptureEngine]), with the ongoing notification and its Clip / Pause buffer / Stop buttons. That
+ * notification is shared with [ArmService] (see [NotificationController]).
  *
  * Start-up follows the current Android rules:
  * 1. [CaptureActivity][app.jarvis.mobile.capture.CaptureActivity] starts this service while it is
@@ -51,7 +53,7 @@ class CaptureService : Service(), CaptureEngine.Listener {
     private var screenOffRegistered = false
 
     private val refreshNotification = Runnable {
-        if (inForeground) graph.notifications.showCapture(graph.captureState.value)
+        if (inForeground) graph.notifications.showMain(graph.captureState.value, graph.armState.value)
     }
     private val consentTimeout = Runnable {
         if (engine == null) {
@@ -73,10 +75,14 @@ class CaptureService : Service(), CaptureEngine.Listener {
         super.onCreate()
         graph = applicationContext.graph
         scope.launch {
-            graph.captureState
-                .map { NotificationModel(it.status, it.info?.height, it.info?.fps, it.contentHidden, it.savingClips > 0) }
+            combine(graph.captureState, graph.armState) { capture, arm ->
+                NotificationModel(
+                    capture.status, capture.info?.height, capture.info?.fps, capture.contentHidden, capture.savingClips > 0,
+                    capture.clipSeconds, capture.app, arm.armed, arm.gameAway,
+                )
+            }
                 .distinctUntilChanged()
-                .collect { if (inForeground) graph.notifications.showCapture(graph.captureState.value) }
+                .collect { if (inForeground) graph.notifications.showMain(graph.captureState.value, graph.armState.value) }
         }
     }
 
@@ -84,13 +90,14 @@ class CaptureService : Service(), CaptureEngine.Listener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_PREPARE -> prepare()
+            ACTION_PREPARE -> prepare(intent.getStringExtra(EXTRA_MODE))
             ACTION_START -> start(intent)
             ACTION_CANCEL -> cancel(intent.getStringExtra(EXTRA_MESSAGE))
             ACTION_CLIP -> clip()
             ACTION_PAUSE -> engine?.pause()
             ACTION_RESUME -> engine?.resume()
             ACTION_STOP -> stopCapture()
+            ACTION_SHOW_PANEL -> graph.overlay.showPanel()
         }
         if (engine == null && !inForeground) stopSelf(startId)
         return START_NOT_STICKY // a capture cannot be restored without asking the user again
@@ -104,10 +111,21 @@ class CaptureService : Service(), CaptureEngine.Listener {
         super.onDestroy()
     }
 
-    private fun prepare() {
+    private fun prepare(modeName: String?) {
         if (engine != null) return // already capturing with type mediaProjection; keep it
+        // The game Jarvis is armed for, if any: its overrides apply, and its name goes into file names.
+        val app = graph.armState.value.armed
+        val settings = graph.settings.current.value.forApp(app?.packageName)
+        val mode = modeName?.let { runCatching { CaptureMode.valueOf(it) }.getOrNull() } ?: settings.captureMode
         graph.captureState.update {
-            it.copy(status = CaptureStatus.WAITING_FOR_CONSENT, message = null, contentHidden = false)
+            it.copy(
+                status = CaptureStatus.WAITING_FOR_CONSENT,
+                message = null,
+                contentHidden = false,
+                app = app,
+                mode = mode,
+                clipSeconds = settings.clipSeconds,
+            )
         }
         val type = if (Build.VERSION.SDK_INT >= 34) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -148,7 +166,11 @@ class CaptureService : Service(), CaptureEngine.Listener {
             finish()
             return
         }
-        val engine = CaptureEngine(applicationContext, graph.settings.current.value, graph.captureState, this)
+        val app = graph.captureState.value.app
+        val settings = graph.settings.current.value.forApp(app?.packageName)
+        val engine = CaptureEngine(
+            applicationContext, settings, graph.captureState, this, app?.label ?: CaptureEngine.MANUAL_CAPTURE_LABEL,
+        )
         this.engine = engine
         graph.engine = engine
         registerScreenOff()
@@ -168,8 +190,8 @@ class CaptureService : Service(), CaptureEngine.Listener {
     }
 
     private fun clip() {
-        val engine = engine ?: return
-        when (val answer = engine.requestClip(TriggerSource.NOTIFICATION)) {
+        if (engine == null) return
+        when (val answer = graph.requestClip(TriggerSource.NOTIFICATION)) {
             CaptureEngine.ClipAnswer.Accepted -> Unit
             is CaptureEngine.ClipAnswer.Rejected -> toast(answer.message)
         }
@@ -208,7 +230,9 @@ class CaptureService : Service(), CaptureEngine.Listener {
             if (graph.engine === engine) graph.engine = null
             if (engine !== this.engine) return@post
             this.engine = null
-            graph.captureState.update { it.copy(status = CaptureStatus.IDLE, info = null, savingClips = 0, contentHidden = false) }
+            graph.captureState.update {
+                it.copy(status = CaptureStatus.IDLE, info = null, savingClips = 0, contentHidden = false, app = null, mode = null)
+            }
             finish()
         }
     }
@@ -238,7 +262,9 @@ class CaptureService : Service(), CaptureEngine.Listener {
     }
 
     private fun goForeground(type: Int): Boolean = try {
-        ServiceCompat.startForeground(this, NotificationController.ID_CAPTURE, graph.notifications.capture(graph.captureState.value), type)
+        ServiceCompat.startForeground(
+            this, NotificationController.ID_MAIN, graph.notifications.main(graph.captureState.value, graph.armState.value), type,
+        )
         inForeground = true
         // Android posts the startForeground() notification later, from its own thread. On a busy phone
         // that post can land after a newer notify() and bring back a stale notification (for example
@@ -289,6 +315,10 @@ class CaptureService : Service(), CaptureEngine.Listener {
         val fps: Int?,
         val hidden: Boolean,
         val saving: Boolean,
+        val clipSeconds: Int,
+        val app: AppTarget?,
+        val armed: AppTarget?,
+        val gameAway: Boolean,
     )
 
     companion object {
@@ -299,13 +329,16 @@ class CaptureService : Service(), CaptureEngine.Listener {
         const val ACTION_PAUSE = "app.jarvis.mobile.action.PAUSE"
         const val ACTION_RESUME = "app.jarvis.mobile.action.RESUME"
         const val ACTION_STOP = "app.jarvis.mobile.action.STOP"
+        const val ACTION_SHOW_PANEL = "app.jarvis.mobile.action.SHOW_PANEL"
         private const val EXTRA_RESULT_CODE = "app.jarvis.mobile.extra.RESULT_CODE"
         private const val EXTRA_RESULT_DATA = "app.jarvis.mobile.extra.RESULT_DATA"
         private const val EXTRA_MESSAGE = "app.jarvis.mobile.extra.MESSAGE"
+        private const val EXTRA_MODE = "app.jarvis.mobile.extra.MODE"
         private const val CONSENT_TIMEOUT_MS = 3 * 60 * 1000L
         private const val NOTIFICATION_REFRESH_MS = 1_000L
 
-        fun prepareIntent(context: Context): Intent = Intent(context, CaptureService::class.java).setAction(ACTION_PREPARE)
+        fun prepareIntent(context: Context, mode: CaptureMode?): Intent =
+            Intent(context, CaptureService::class.java).setAction(ACTION_PREPARE).putExtra(EXTRA_MODE, mode?.name)
 
         fun startIntent(context: Context, resultCode: Int, data: Intent): Intent =
             Intent(context, CaptureService::class.java).setAction(ACTION_START)

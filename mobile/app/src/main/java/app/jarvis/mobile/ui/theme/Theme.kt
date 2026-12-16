@@ -10,9 +10,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
+/** Jarvis' colours: the phone's own (Android 12+) in its light or dark mode; [dark] forces one. */
 @Composable
-fun JarvisTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun JarvisTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val context = LocalContext.current
     val colors = when {
         Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

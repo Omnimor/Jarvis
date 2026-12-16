@@ -42,6 +42,8 @@ class CaptureEngine(
     private val settings: Settings,
     private val state: MutableStateFlow<CaptureState>,
     private val listener: Listener,
+    /** Name of the captured app, for `{game}` in file names. */
+    private val appLabel: String = MANUAL_CAPTURE_LABEL,
 ) : ProjectionSession.Listener, VideoEncoder.Listener {
 
     /** Called on the engine's own threads. */
@@ -132,8 +134,11 @@ class CaptureEngine(
         }
     }
 
-    /** Asks for a clip of the last [Settings.clipSeconds]; answers at once, the clip is saved in the background. */
-    fun requestClip(source: TriggerSource): ClipAnswer {
+    /**
+     * Asks for a clip of the last [lengthSeconds] (at most what the buffer holds); answers at once, the clip
+     * is saved in the background.
+     */
+    fun requestClip(source: TriggerSource, lengthSeconds: Int = settings.clipSeconds): ClipAnswer {
         val triggerUs = System.nanoTime() / 1000 // the clock video frames are stamped with
         val saver = saver
         when (state.value.status) {
@@ -146,14 +151,14 @@ class CaptureEngine(
         if (!decision.accepted) {
             return ClipAnswer.Rejected("Wait %.1f s before the next clip.".format(decision.remainingMs / 1000.0))
         }
-        JLog.i("Clip requested (${source.token})")
+        JLog.i("Clip of $lengthSeconds s requested (${source.token})")
         saver.submit(
             ClipRequest(
                 triggerUs = triggerUs,
-                lengthSeconds = settings.clipSeconds,
+                lengthSeconds = lengthSeconds.coerceIn(Settings.MIN_CLIP_SECONDS, Settings.MAX_CLIP_SECONDS),
                 postSeconds = settings.postTriggerSeconds,
                 source = source,
-                appLabel = CAPTURED_APP_LABEL,
+                appLabel = appLabel,
                 filenameTemplate = settings.filenameTemplate,
             ),
         )
@@ -374,11 +379,11 @@ class CaptureEngine(
         else -> "Capture failed: ${e.message ?: e.javaClass.simpleName}"
     }
 
-    private companion object {
-        const val MAX_ENCODER_RESTARTS = 2
-        const val RESIZE_SETTLE_MS = 300L
+    companion object {
+        private const val MAX_ENCODER_RESTARTS = 2
+        private const val RESIZE_SETTLE_MS = 300L
 
-        /** `{game}` in file names until game detection exists. */
-        const val CAPTURED_APP_LABEL = "Screen"
+        /** `{game}` in file names when capture was started by hand rather than for a game. */
+        const val MANUAL_CAPTURE_LABEL = "Screen"
     }
 }

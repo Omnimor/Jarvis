@@ -42,8 +42,10 @@ class CaptureActivity : ComponentActivity() {
     }
 
     private fun askForConsent() {
+        val mode = intent.getStringExtra(EXTRA_MODE)?.let { runCatching { CaptureMode.valueOf(it) }.getOrNull() }
+            ?: graph.settings.current.value.forApp(graph.armState.value.armed?.packageName).captureMode
         try {
-            ContextCompat.startForegroundService(this, CaptureService.prepareIntent(this))
+            ContextCompat.startForegroundService(this, CaptureService.prepareIntent(this, mode))
         } catch (e: Exception) {
             JLog.e("Could not start the capture service", e)
             graph.captureState.update {
@@ -52,8 +54,6 @@ class CaptureActivity : ComponentActivity() {
             finish()
             return
         }
-        val mode = intent.getStringExtra(EXTRA_MODE)?.let { runCatching { CaptureMode.valueOf(it) }.getOrNull() }
-            ?: graph.settings.current.value.captureMode
         try {
             consent.launch(ConsentRequest.intent(this, mode))
         } catch (e: Exception) {

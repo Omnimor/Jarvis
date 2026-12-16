@@ -11,6 +11,7 @@ class JarvisApp : Application() {
         super.onCreate()
         graph = AppGraph(this)
         graph.notifications.ensureChannels()
+        graph.overlay.start()
         JLog.i("Jarvis Mobile ${BuildConfig.VERSION_NAME} started")
     }
 }

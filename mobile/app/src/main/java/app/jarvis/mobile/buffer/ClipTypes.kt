@@ -6,6 +6,8 @@ import android.net.Uri
 enum class TriggerSource(val token: String) {
     NOTIFICATION("notification"),
     APP_BUTTON("button"),
+    BUBBLE("bubble"),
+    PANEL("panel"),
 }
 
 data class ClipRequest(

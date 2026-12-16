@@ -4,18 +4,22 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,19 +31,28 @@ import app.jarvis.mobile.capture.CaptureEngine
 import app.jarvis.mobile.graph
 import app.jarvis.mobile.power.DebugReport
 import app.jarvis.mobile.power.RateSampler
+import app.jarvis.mobile.service.ArmService
 import app.jarvis.mobile.service.CaptureService
 import app.jarvis.mobile.service.SavedClip
 import app.jarvis.mobile.settings.CaptureMode
 import app.jarvis.mobile.settings.QualityPreset
+import app.jarvis.mobile.settings.Settings
 import app.jarvis.mobile.ui.theme.JarvisTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    /** Capture works without notifications, but then the Clip button only shows in Android's task manager. */
-    private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { startActivity(CaptureActivity.intent(this)) }
+    private enum class Screen { HOME, APPS, SETTINGS }
+
+    /** Runs once Android's notification question has been answered (either way). */
+    private var afterNotificationAnswer: (() -> Unit)? = null
+
+    /** Works without notifications too, but then the Start/Clip buttons only show in Android's task manager. */
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        afterNotificationAnswer?.invoke()
+        afterNotificationAnswer = null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -47,6 +60,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             JarvisTheme {
                 val state by graph.captureState.collectAsStateWithLifecycle()
+                val arm by graph.armState.collectAsStateWithLifecycle()
                 val settings by graph.settings.current.collectAsStateWithLifecycle()
                 val lifecycle = LocalLifecycleOwner.current.lifecycle
                 val live by produceState<LiveStats?>(null, lifecycle) {
@@ -60,55 +74,91 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                val notificationsAllowed by produceState(graph.notifications.canPost(), lifecycle) {
-                    // Re-checked whenever Jarvis comes back to the front (e.g. from Android's settings).
-                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { value = graph.notifications.canPost() }
+                // Re-read whenever Jarvis comes back to the front, e.g. from Android's settings.
+                val permissions by produceState(PermissionState.read(this), lifecycle) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        value = PermissionState.read(this@MainActivity)
+                        graph.overlay.refresh()
+                    }
                 }
-                HomeScreen(
-                    state = state,
-                    settings = settings,
-                    live = live,
-                    notificationsAllowed = notificationsAllowed,
-                    actions = HomeActions(
-                        openNotificationSettings = ::openNotificationSettings,
-                        start = ::startCapture,
-                        clip = ::clipNow,
-                        pause = { graph.engine?.pause() },
-                        resume = { graph.engine?.resume() },
-                        stop = { startService(CaptureService.actionIntent(this, CaptureService.ACTION_STOP)) },
-                        captureMode = { mode: CaptureMode -> lifecycleScope.launch { graph.settings.update { it.copy(captureMode = mode) } } },
-                        quality = { preset: QualityPreset -> lifecycleScope.launch { graph.settings.update { it.copy(quality = preset) } } },
-                        openClip = ::openClip,
-                        shareClip = ::shareClip,
-                        shareReport = { shareReport(live) },
-                    ),
-                )
+                LaunchedEffect(settings.autoArm, permissions.usageAccess) { syncWatcher() }
+
+                var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+                BackHandler(enabled = screen != Screen.HOME) { screen = Screen.HOME }
+                when (screen) {
+                    Screen.HOME -> HomeScreen(
+                        state = state,
+                        arm = arm,
+                        settings = settings,
+                        live = live,
+                        permissions = permissions,
+                        notificationsAllowed = graph.notifications.canPost(),
+                        actions = HomeActions(
+                            openNotificationSettings = { PermissionScreens.notifications(this) },
+                            autoArm = ::setAutoArm,
+                            grantUsageAccess = { PermissionScreens.usageAccess(this) },
+                            grantOverlay = { PermissionScreens.overlay(this) },
+                            allowBackground = { PermissionScreens.batteryUnrestricted(this) },
+                            openAppInfo = { PermissionScreens.appInfo(this) },
+                            openApps = { screen = Screen.APPS },
+                            openSettings = { screen = Screen.SETTINGS },
+                            start = { withNotificationPermission { startActivity(CaptureActivity.intent(this)) } },
+                            clip = ::clipNow,
+                            pause = { graph.engine?.pause() },
+                            resume = { graph.engine?.resume() },
+                            stop = { startService(CaptureService.actionIntent(this, CaptureService.ACTION_STOP)) },
+                            captureMode = { mode: CaptureMode -> update { it.copy(captureMode = mode) } },
+                            quality = { preset: QualityPreset -> update { it.copy(quality = preset) } },
+                            openClip = ::openClip,
+                            shareClip = ::shareClip,
+                            shareReport = { shareReport(live) },
+                        ),
+                    )
+                    Screen.APPS -> AppsScreen(
+                        apps = graph.apps,
+                        settings = settings,
+                        onBack = { screen = Screen.HOME },
+                        onRule = { packageName, rule -> update { it.copy(appRules = it.appRules + (packageName to rule)) } },
+                    )
+                    Screen.SETTINGS -> SettingsScreen(settings, onBack = { screen = Screen.HOME }, update = ::update)
+                }
             }
         }
     }
 
-    private fun startCapture() {
-        val needsPermission = Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        if (needsPermission) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            startActivity(CaptureActivity.intent(this))
+    private fun update(transform: (Settings) -> Settings) {
+        lifecycleScope.launch { graph.settings.update(transform) }
+    }
+
+    private fun setAutoArm(on: Boolean) {
+        if (on) withNotificationPermission { update { it.copy(autoArm = true) } } else update { it.copy(autoArm = false) }
+    }
+
+    /** Watches for games while "Start with games" is on and Jarvis has Usage access; stops otherwise. */
+    private fun syncWatcher() {
+        lifecycleScope.launch {
+            val settings = graph.settings.load()
+            if (settings.autoArm && PermissionState.read(this@MainActivity).usageAccess) {
+                ArmService.start(this@MainActivity)
+            } else if (graph.armState.value.watching) {
+                ArmService.stop(this@MainActivity)
+            }
         }
     }
 
-    private fun openNotificationSettings() {
-        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-        try {
-            startActivity(intent)
-        } catch (e: ActivityNotFoundException) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+    private fun withNotificationPermission(then: () -> Unit) {
+        val needed = Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (needed) {
+            afterNotificationAnswer = then
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            then()
         }
     }
 
     private fun clipNow() {
-        val engine = graph.engine ?: return
-        when (val answer = engine.requestClip(TriggerSource.APP_BUTTON)) {
+        when (val answer = graph.requestClip(TriggerSource.APP_BUTTON)) {
             CaptureEngine.ClipAnswer.Accepted -> Toast.makeText(this, "Saving clip…", Toast.LENGTH_SHORT).show()
             is CaptureEngine.ClipAnswer.Rejected -> Toast.makeText(this, answer.message, Toast.LENGTH_SHORT).show()
         }
@@ -132,7 +182,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun shareReport(live: LiveStats?) {
-        val report = DebugReport.build(this, graph.captureState.value, graph.settings.current.value, live?.stats, live?.rates)
+        val report = DebugReport.build(
+            this, graph.captureState.value, graph.armState.value, graph.settings.current.value, live?.stats, live?.rates,
+        )
         val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_SUBJECT, "Jarvis Mobile debug report")
             .putExtra(Intent.EXTRA_TEXT, report)

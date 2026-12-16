@@ -11,4 +11,8 @@ object TestHooks {
      */
     @Volatile
     var allowSoftwareEncoder: Boolean = false
+
+    /** A shorter wait before a capture stops once its game has left the front (tests don't wait 15 s). */
+    @Volatile
+    var leaveGraceMs: Long? = null
 }

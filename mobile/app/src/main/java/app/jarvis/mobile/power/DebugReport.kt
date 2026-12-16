@@ -11,7 +11,9 @@ import app.jarvis.mobile.BuildConfig
 import app.jarvis.mobile.JLog
 import app.jarvis.mobile.capture.DisplayInfo
 import app.jarvis.mobile.capture.EncoderSelector
+import app.jarvis.mobile.service.ArmState
 import app.jarvis.mobile.service.CaptureState
+import app.jarvis.mobile.ui.PermissionState
 import app.jarvis.mobile.settings.Settings
 import app.jarvis.mobile.settings.SettingsSerializer
 import java.time.LocalDateTime
@@ -20,7 +22,14 @@ import java.time.format.DateTimeFormatter
 /** A plain-text report about the phone and the capture, for sharing when something goes wrong. */
 object DebugReport {
 
-    fun build(context: Context, state: CaptureState, settings: Settings, stats: EngineStats?, rates: LiveRates?): String = buildString {
+    fun build(
+        context: Context,
+        state: CaptureState,
+        arm: ArmState,
+        settings: Settings,
+        stats: EngineStats?,
+        rates: LiveRates?,
+    ): String = buildString {
         appendLine("Jarvis Mobile debug report, ${LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)}")
         appendLine()
         appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}, ${BuildConfig.BUILD_TYPE})")
@@ -47,7 +56,18 @@ object DebugReport {
         )
         appendLine()
         appendLine("Settings: ${SettingsSerializer.json.encodeToString(Settings.serializer(), settings).replace(Regex("\\s+"), " ")}")
-        appendLine("Capture: ${state.status}${if (state.contentHidden) ", captured app hidden" else ""}, saving ${state.savingClips}")
+        val permissions = PermissionState.read(context)
+        appendLine(
+            "Permissions: notifications ${permissions.notifications}, usage access ${permissions.usageAccess}, " +
+                "overlay ${permissions.overlay}, battery unrestricted ${permissions.batteryUnrestricted}",
+        )
+        appendLine(
+            "Games: watching ${arm.watching}, in front ${arm.foreground ?: "?"}, armed ${arm.armed?.let { "${it.label} (${it.packageName})" } ?: "no"}",
+        )
+        appendLine(
+            "Capture: ${state.status}${if (state.contentHidden) ", captured app hidden" else ""}, saving ${state.savingClips}, " +
+                "app ${state.app?.packageName ?: "none"}, mode ${state.mode ?: "?"}, clip ${state.clipSeconds} s",
+        )
         state.info?.let {
             appendLine(
                 "Encoder: ${it.encoderName} (${if (it.hardware) "hardware" else "software"}), ${it.width}x${it.height} " +
