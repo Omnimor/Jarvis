@@ -6,6 +6,7 @@ Usage:
     nox -s tests         # unit tests (fast, no FFmpeg needed)
     nox -s e2e           # integration tests: real FFmpeg recordings with a synthetic source
     nox -s ci            # everything above in one virtualenv (what GitHub Actions runs)
+    nox -s build         # Windows only: jarvis.exe and dist/Jarvis-Setup-<version>.exe (needs Inno Setup 6)
 
 Pass extra pytest arguments after `--`, e.g. `nox -s tests -- -k segments`.
 """
@@ -27,8 +28,8 @@ def _install(session: nox.Session) -> None:
 @nox.session(python=False)
 def lint(session: nox.Session) -> None:
     """Static style/bug checks."""
-    session.run("ruff", "check", "jarvis", "tests", "scripts", "noxfile.py")
-    session.run("ruff", "format", "--check", "jarvis", "tests", "scripts", "noxfile.py")
+    session.run("ruff", "check", "jarvis", "tests", "scripts", "packaging", "noxfile.py")
+    session.run("ruff", "format", "--check", "jarvis", "tests", "scripts", "packaging", "noxfile.py")
 
 
 @nox.session(python=False)
@@ -53,7 +54,13 @@ def e2e(session: nox.Session) -> None:
 def ci(session: nox.Session) -> None:
     """Fresh virtualenv: lint + typecheck + all tests (used by CI)."""
     _install(session)
-    session.run("ruff", "check", "jarvis", "tests", "scripts", "noxfile.py")
-    session.run("ruff", "format", "--check", "jarvis", "tests", "scripts", "noxfile.py")
+    session.run("ruff", "check", "jarvis", "tests", "scripts", "packaging", "noxfile.py")
+    session.run("ruff", "format", "--check", "jarvis", "tests", "scripts", "packaging", "noxfile.py")
     session.run("mypy")
     session.run("pytest", "--junitxml=test-results/junit.xml", *session.posargs)
+
+
+@nox.session(python=False)
+def build(session: nox.Session) -> None:
+    """Windows only: jarvis.exe and the setup program dist/Jarvis-Setup-<version>.exe (needs Inno Setup 6)."""
+    session.run("python", "scripts/build_windows.py", *session.posargs)

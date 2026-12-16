@@ -13,14 +13,32 @@ as an MP4.
 ## Requirements
 
 - Windows 10 or 11 (64-bit). Windows 10 2004 or newer is recommended.
-- Python 3.11 or newer from [python.org](https://www.python.org/downloads/windows/).
+- To run from source only: Python 3.11 or newer from [python.org](https://www.python.org/downloads/windows/).
 - FFmpeg 7 or 8. Jarvis can download it for you (about 100 MB, from gyan.dev, checksum-verified).
 - A GPU encoder is recommended:
   - **NVIDIA NVENC**: the default. Any GTX 10-series or newer card.
   - AMD AMF and Intel Quick Sync are detected automatically.
   - Without any of them, Jarvis falls back to the CPU encoder (x264).
 
-## Setup (PowerShell)
+## Install (setup program)
+
+1. Download `Jarvis-Setup-<version>.exe`. Open the latest green run on the
+   [CI page](https://github.com/Omnimor/Jarvis/actions/workflows/ci.yml) and download the `jarvis-windows-setup`
+   artifact. Sign in to GitHub first; the artifact is a zip with the setup program inside.
+2. Run it. It installs for your Windows account only, without administrator rights, into
+   `%LOCALAPPDATA%\Programs\Jarvis`. At the end it offers to download FFmpeg.
+   - The setup program isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click
+     **More info**, then **Run anyway**.
+3. Start **Jarvis** from the Start menu. A console window opens with the replay buffer running, and **Alt+F8** saves the
+   last 30 seconds. Closing the window stops Jarvis.
+4. **Jarvis self-test**, also in the Start menu, checks FFmpeg, your GPU encoder and the hotkeys. It writes
+   `Jarvis selftest report.txt` to your Documents folder.
+
+The setup program also puts `jarvis` on your PATH: in a new terminal, every `python -m jarvis ...` command below works as
+`jarvis ...`. A newer version installs over the old one and keeps your settings. Uninstall Jarvis from
+**Settings → Apps**.
+
+## Run from source (PowerShell)
 
 ```powershell
 git clone https://github.com/Omnimor/Jarvis.git
@@ -160,6 +178,19 @@ pytest -k segments  # or run pytest directly
 - **Integration tests** record with FFmpeg's test pattern, save clips, and check them with ffprobe. They need `ffmpeg` on
   `PATH`.
 
+### Building the setup program
+
+On Windows, with [Inno Setup 6](https://jrsoftware.org/isdl.php) installed (`winget install JRSoftware.InnoSetup`):
+
+```powershell
+python -m pip install -e ".[build]"
+python scripts/build_windows.py     # or: nox -s build
+```
+
+PyInstaller freezes Jarvis into `build\windows\dist\jarvis\` (`jarvis.exe` plus its support files). The script checks
+that `jarvis.exe` starts, then Inno Setup packs the folder into `dist\Jarvis-Setup-<version>.exe`
+(`packaging/windows/jarvis.iss`).
+
 CI runs on every push (`.github/workflows/ci.yml`):
 
 - **Linux (Python 3.11 and 3.13):** lint, mypy, unit tests and integration tests.
@@ -170,6 +201,10 @@ CI runs on every push (`.github/workflows/ci.yml`):
   - Killing Jarvis must also end FFmpeg.
   - `jarvis selftest` runs, and its report is kept as a build artifact.
   - Hosted runners have no GPU, so NVENC is only checked on your PC by `jarvis selftest`.
+- **Windows setup program:** CI builds `Jarvis-Setup-<version>.exe` and installs it silently, without administrator
+  rights. The installed `jarvis.exe` downloads FFmpeg and passes the same end-to-end checks. CI then uninstalls it and
+  checks that the program, the PATH entry and the shortcuts are gone. The setup program is uploaded as the
+  `jarvis-windows-setup` artifact.
 
 ## Roadmap
 
@@ -178,4 +213,5 @@ CI runs on every push (`.github/workflows/ci.yml`):
 3. Voice trigger with Vosk (offline, restricted grammar) on the shared microphone stream
 4. Tray app and full settings window
 5. Clips browser, notifications, profiles, first-run wizard
-6. Optional Whisper verification, OBS backend, single-file `.exe` built with PyInstaller (build script included)
+6. Optional Whisper verification and OBS backend. The setup program (PyInstaller + Inno Setup) already exists; see
+   [Install](#install-setup-program).

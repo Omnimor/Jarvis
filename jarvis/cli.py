@@ -463,18 +463,50 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# Commands whose output is worth reading before a window of Jarvis' own closes.
+_REPORT_COMMANDS = frozenset({"devices", "selftest", "version", "config", "ffmpeg check"})
+
+
+def owns_console_window() -> bool:
+    """True when Jarvis runs in a console window of its own (Start-menu shortcut, double-click), which Windows
+    closes the moment Jarvis exits. False inside a terminal, and on other systems."""
+    if sys.platform != "win32" or sys.stdin is None or not sys.stdin.isatty():
+        return False
+    try:
+        from jarvis.platform import win32
+
+        return win32.console_process_count() == 1
+    except Exception:  # this must never get in the way of the command itself
+        return False
+
+
+def keep_window_open(command: str, code: int, *, interrupted: bool) -> bool:
+    """Wait for Enter before the window closes: after an error, or after a report the user wants to read.
+    Not after Ctrl+C: the user asked Jarvis to stop."""
+    return not interrupted and (code != EXIT_OK or command in _REPORT_COMMANDS)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    own_window = owns_console_window()
+    if not args_list and own_window:
+        args_list = ["record"]  # double-clicked jarvis.exe: start the replay buffer
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(args_list)
+    interrupted = False
     try:
         code: int = args.func(args)
-        return code
     except JarvisError as exc:
         console.error(f"Error: {exc.user_message}")
         log.error("%s", exc.user_message)
-        return EXIT_ERROR
+        code = EXIT_ERROR
     except KeyboardInterrupt:
-        return EXIT_ERROR
+        code, interrupted = EXIT_ERROR, True
+    command = f"ffmpeg {args.action}" if args.command == "ffmpeg" else args.command
+    if own_window and keep_window_open(command, code, interrupted=interrupted):
+        with contextlib.suppress(EOFError, KeyboardInterrupt):
+            input("\nPress Enter to close this window.")
+    return code
 
 
 if __name__ == "__main__":  # pragma: no cover

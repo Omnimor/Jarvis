@@ -526,6 +526,16 @@ def enable_dpi_awareness() -> None:
         pass
 
 
+def console_process_count() -> int:
+    """How many processes share this console window (0 if there is none).
+
+    1 means Windows opened the window for Jarvis alone (Start-menu shortcut, double-click) and closes it the
+    moment Jarvis exits; inside a terminal the shell is attached too.
+    """
+    pids = (wintypes.DWORD * 8)()
+    return int(_kernel32.GetConsoleProcessList(pids, len(pids)))
+
+
 def is_elevated() -> bool:
     try:
         return bool(_shell32.IsUserAnAdmin())

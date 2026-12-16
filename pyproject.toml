@@ -29,6 +29,10 @@ dev = [
     "types-psutil",
     "nox>=2024.4",
 ]
+# Windows program and setup: python scripts/build_windows.py (also needs Inno Setup 6).
+build = [
+    "pyinstaller>=6.11",
+]
 
 [project.scripts]
 jarvis = "jarvis.cli:main"

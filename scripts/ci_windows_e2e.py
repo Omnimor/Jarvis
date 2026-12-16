@@ -11,6 +11,7 @@ Runs the real ``jarvis`` command line the way a user would and checks that:
 Results are printed, written as JSON, added to the GitHub step summary and published as annotations.
 
 Usage:  python scripts/ci_windows_e2e.py --home <portable Jarvis folder> --out <results folder>
+        [--jarvis-exe <installed jarvis.exe>]   # test the installed program instead of ``python -m jarvis``
 """
 
 from __future__ import annotations
@@ -36,6 +37,9 @@ from jarvis.recorder.segments import SESSION_PREFIX
 CLIP_SECONDS = 5
 FPS = 30
 
+# How Jarvis is started: from the source tree, or the installed jarvis.exe (--jarvis-exe).
+JARVIS_COMMAND: list[str] = [sys.executable, "-m", "jarvis"]
+
 
 @dataclass
 class Result:
@@ -48,7 +52,7 @@ class Result:
 
 
 class JarvisRun:
-    """``python -m jarvis --home HOME ...`` in the background, with its console output collected."""
+    """``jarvis --home HOME ...`` in the background, with its console output collected."""
 
     def __init__(self, home: Path, *args: str) -> None:
         self.lines: list[str] = []
@@ -56,7 +60,7 @@ class JarvisRun:
         self._eof = False
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "jarvis", "--home", str(home), *args],
+            [*JARVIS_COMMAND, "--home", str(home), *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -306,10 +310,16 @@ def main() -> int:
     parser.add_argument("--home", required=True, type=Path, help="portable Jarvis folder (FFmpeg already set up)")
     parser.add_argument("--out", required=True, type=Path, help="folder for clips, reports and results.json")
     parser.add_argument("--skip", action="append", default=[], help="skip a check: selftest, ddagrab, hotkey, job")
+    parser.add_argument("--jarvis-exe", type=Path, help="test this jarvis.exe (e.g. the installed one)")
     args = parser.parse_args()
     if sys.platform != "win32":
         print("These checks need Windows.")
         return 2
+    if args.jarvis_exe is not None:
+        if not args.jarvis_exe.is_file():
+            print(f"{args.jarvis_exe} does not exist")
+            return 2
+        JARVIS_COMMAND[:] = [str(args.jarvis_exe.resolve())]
     home: Path = args.home.resolve()
     out: Path = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -318,8 +328,9 @@ def main() -> int:
         print("ffprobe is missing next to ffmpeg")
         return 2
     ffprobe = info.ffprobe
+    tested = args.jarvis_exe.name if args.jarvis_exe is not None else f"Python {platform.python_version()}"
     environment = (
-        f"{platform.platform()}, Python {platform.python_version()}, {psutil.cpu_count()} CPUs, "
+        f"{platform.platform()}, {tested} ({' '.join(JARVIS_COMMAND)}), {psutil.cpu_count()} CPUs, "
         f"FFmpeg {info.version} ({info.source})"
     )
     print(environment, flush=True)
