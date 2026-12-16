@@ -24,7 +24,22 @@ mkdir -p "$ANDROID_AVD_HOME"
 echo "::group::Install $IMAGE"
 # `yes` dies of a broken pipe when sdkmanager exits; that is not a failure, so no pipefail here.
 set +o pipefail
-yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "$IMAGE" "emulator" "platform-tools" > /dev/null
+# A download now and then arrives broken ("Error on ZipFile unknown archive"); try it again.
+installed=""
+for attempt in 1 2 3; do
+  if yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "$IMAGE" "emulator" "platform-tools" > "$OUT/sdkmanager-$attempt.log" 2>&1; then
+    installed=yes
+    break
+  fi
+  echo "::warning::Installing $IMAGE and the emulator failed (attempt $attempt of 3): $(grep -iE 'error|warning' "$OUT/sdkmanager-$attempt.log" | head -n 3 | tr '\n' ' ')"
+  rm -rf "$SDK/.temp" # sdkmanager's half-finished downloads
+  sleep $((attempt * 15))
+done
+if [ -z "$installed" ]; then
+  echo "::error::Could not install $IMAGE and the emulator"
+  tail -n 40 "$OUT/sdkmanager-3.log"
+  exit 1
+fi
 echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd --force -n jarvis-test -k "$IMAGE" -d pixel_6
 set -o pipefail
 if ! "$SDK/emulator/emulator" -list-avds | grep -qx jarvis-test; then
