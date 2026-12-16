@@ -95,6 +95,9 @@ jobs:
         include:
           - { api: "29", target: google_apis, gpu: swiftshader_indirect, experimental: false, label: "10 (API 29)" }
           - { api: "34", target: google_apis, gpu: swiftshader_indirect, experimental: false, label: "14 (API 34)" }
+          # Android 15 and 16 changed background starts, boot starts and screen-lock behaviour; most phones
+          # in use (Samsung One UI 7 and 8 included) run one of them.
+          - { api: "36", target: google_apis, gpu: swiftshader_indirect, experimental: false, label: "16 (API 36)" }
           - { api: "37.2", target: google_apis_ps16k, gpu: guest, experimental: true, label: "17 (API 37.2, 16 KB pages)" }
     steps:
       - uses: actions/checkout@v4

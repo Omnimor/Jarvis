@@ -97,7 +97,7 @@ capture:
 scripts/emulator-test.sh 34 google_apis
 ```
 
-CI runs them on Android 10 and 14, and on Android 17 with 16 KB memory pages. The Android 17
+CI runs them on Android 10, 14 and 16, and on Android 17 with 16 KB memory pages. The Android 17
 emulator image currently crashes some of its own system services after boot, so that job's result
 is informational until the image is fixed. Emulators have no hardware video encoder, so these tests
 use the software one (a test-only switch); the APK you install never does.
