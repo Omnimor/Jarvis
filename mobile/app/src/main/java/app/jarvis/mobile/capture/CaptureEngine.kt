@@ -124,7 +124,7 @@ class CaptureEngine(
             paused = false
             // Frames from before the pause are a separate generation: a clip never jumps over the gap.
             generation++
-            encoder.generation = generation
+            encoder.startGeneration(generation, System.nanoTime() / 1000) // the clock frames are stamped with
             encoder.outputFormat?.let { formats[generation] = it }
             encoder.setSuspended(false)
             session?.attach(encoder.surface)

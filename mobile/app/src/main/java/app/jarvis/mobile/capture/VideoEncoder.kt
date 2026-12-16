@@ -33,6 +33,14 @@ class VideoEncoder(
     /** Generation stamped on the frames from now on; bumped when capture resumes after a pause. */
     @Volatile
     var generation: Int = generation
+        private set
+
+    /** Frames stamped before this time (µs, the frames' clock) belong to before the current generation. */
+    @Volatile
+    private var generationStartUs = Long.MIN_VALUE
+
+    /** Frames dropped in the current generation because they were stamped before it started. */
+    private var staleFrames = 0
 
     /** The encoder's output description (with SPS/PPS), needed to write MP4 files. */
     @Volatile
@@ -72,6 +80,17 @@ class VideoEncoder(
     } catch (e: Exception) {
         codec.release()
         throw e
+    }
+
+    /**
+     * Starts a new generation: capture resumes after a pause at [nowUs] (the frames' clock). When the
+     * encoder resumes, its input re-sends the last frame from before the pause, stamped with that old
+     * time plus [REPEAT_FRAME_AFTER_US]; such frames are dropped, or a clip would stretch over the pause.
+     */
+    fun startGeneration(generation: Int, nowUs: Long) {
+        generationStartUs = nowUs - STALE_FRAME_TOLERANCE_US
+        staleFrames = 0
+        this.generation = generation
     }
 
     fun requestKeyFrame() {
@@ -167,6 +186,16 @@ class VideoEncoder(
                     buffer.position(info.offset)
                     val keyFrame = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                     val pts = info.presentationTimeUs
+                    if (pts < generationStartUs) {
+                        // From before the pause (see startGeneration). It took the keyframe asked for on
+                        // resuming, so ask again: the first real frame must be able to start a clip.
+                        if (staleFrames++ == 0) {
+                            JLog.i("Dropped a frame from before the pause (stamped ${(generationStartUs - pts) / 1000} ms early)")
+                        }
+                        if (keyFrame) requestKeyFrame()
+                        codec.releaseOutputBuffer(index, false)
+                        return
+                    }
                     if (lastPtsUs != Long.MIN_VALUE && pts < lastPtsUs && !reorderReported) {
                         reorderReported = true
                         listener.onReorderedFrames(this)
@@ -202,6 +231,9 @@ class VideoEncoder(
     private companion object {
         const val KEYFRAME_INTERVAL_S = 1f
         const val REPEAT_FRAME_AFTER_US = 250_000L
+
+        /** The first frame drawn after resuming may carry a time a little before the resume call. */
+        const val STALE_FRAME_TOLERANCE_US = 50_000L
         const val MAX_KEYFRAME_GAP_US = 1_500_000L
         const val KEYFRAME_REQUEST_SPACING_NS = 1_000_000_000L
     }
