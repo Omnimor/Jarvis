@@ -209,9 +209,18 @@ class E2e {
         device.executeShellCommand("cmd statusbar collapse")
     }
 
+    /** Jarvis' ongoing notification; not a group header Android may add with the same id (Android 16+). */
     fun jarvisNotification(): Notification? =
         context.getSystemService(NotificationManager::class.java).activeNotifications
-            .firstOrNull { it.id == NotificationController.ID_MAIN }?.notification
+            .firstOrNull {
+                it.id == NotificationController.ID_MAIN && it.tag == null &&
+                    it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
+            }?.notification
+
+    /** How many notifications Jarvis has posted that are showing (Android's own group headers not counted). */
+    fun jarvisNotificationCount(): Int =
+        context.getSystemService(NotificationManager::class.java).activeNotifications
+            .count { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
 
     fun notificationTitle(): String? = jarvisNotification()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
 
@@ -222,7 +231,8 @@ class E2e {
         if (active.isEmpty()) return "Jarvis has no active notifications."
         return active.joinToString("; ", prefix = "Jarvis' notifications: ") { sbn ->
             val n = sbn.notification
-            "id ${sbn.id} '${n.extras.getCharSequence(Notification.EXTRA_TITLE)}' " +
+            val summary = if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) " group header" else ""
+            "id ${sbn.id}${sbn.tag?.let { " tag $it" } ?: ""}$summary '${n.extras.getCharSequence(Notification.EXTRA_TITLE)}' " +
                 "buttons [${n.actions?.joinToString { it.title } ?: ""}]"
         }
     }

@@ -32,15 +32,15 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
-import android.provider.Settings as AndroidSettings
 
 /**
- * Phase 2 on an emulator: Jarvis watches which app is in front, arms itself for a "game", and the
+ * Phase 2 on an emulator: Jarvis watches which app is in front, arms itself for a game, and the
  * bubble starts the replay buffer and saves clips; leaving the game pauses and then stops the capture.
  *
- * Android's Settings app stands in for the game (set to "Always" in Jarvis' app list), because an
- * emulator has no games. Usage access and "display over other apps" are granted the way the user
- * would grant them in Android's settings (the same app-op switches).
+ * The game is [StandInGameActivity] in the test package, which declares itself a game the way real
+ * games do, so Jarvis' own detection (Auto) picks it up. (Android's apps, such as Settings, hide other
+ * apps' overlays and so cannot stand in.) Usage access and "display over other apps" are granted the
+ * way the user grants them in Android's settings (the same app-op switches).
  */
 @RunWith(AndroidJUnit4::class)
 @LargeTest
@@ -51,11 +51,8 @@ class GameArmingEndToEndTest {
     private val device = e2e.device
     private val graph get() = e2e.graph
 
-    /** The stand-in game: whichever app answers "open Settings" on this emulator. */
-    private val game: String by lazy {
-        context.packageManager.resolveActivity(Intent(AndroidSettings.ACTION_SETTINGS), 0)
-            ?.activityInfo?.packageName?.takeIf { it != "android" } ?: "com.android.settings"
-    }
+    /** The stand-in game: the test package (see StandInGameActivity). */
+    private val game: String = e2e.instrumentation.context.packageName
 
     @get:Rule
     val timeout: Timeout = Timeout.seconds(480)
@@ -82,14 +79,16 @@ class GameArmingEndToEndTest {
                     quality = QualityPreset.BATTERY_SAVER,
                     captureMode = CaptureMode.ENTIRE_SCREEN, // the one-app picker lists apps differently on each version
                     autoArm = true,
-                    appRules = mapOf(game to AppRule(mode = AppMode.ALWAYS, clipSeconds = GAME_CLIP_SECONDS)),
+                    // Auto: armed because the app says it is a game. The clip length is this game's own.
+                    appRules = mapOf(game to AppRule(mode = AppMode.AUTO, clipSeconds = GAME_CLIP_SECONDS)),
                 )
             }
         }
         e2e.waitFor("settings to load", 5_000) { graph.settings.current.value.appRules.containsKey(game) }
         device.wakeUp()
         device.executeShellCommand("wm dismiss-keyguard")
-        Log.i(TAG, "Stand-in game: $game")
+        Log.i(TAG, "Stand-in game: $game (${graph.apps.label(game)})")
+        assertTrue("Jarvis does not see $game as a game", graph.apps.isGame(game))
     }
 
     @After
@@ -160,6 +159,9 @@ class GameArmingEndToEndTest {
         assertTrue("clip lasts ${mp4.durationUs} µs", mp4.durationUs in GAME_CLIP_SECONDS * 1_000_000L..longest)
         e2e.checkMediaStoreEntry(clip, namePrefix = app!!.label + "_")
         graph.overlay.hidePanel() // in case the emulator turned the long press into a tap
+        // While recording, the clip is reported by a toast, not by a second notification: Android 16 would
+        // bundle the two and hide the Clip / Pause / Stop buttons in the group.
+        assertEquals("Jarvis' notifications while recording: ${e2e.describeNotifications()}", 1, e2e.jarvisNotificationCount())
 
         // 6. The notification and a tap on the bubble open the control panel.
         e2e.jarvisNotification()!!.contentIntent.send()
@@ -200,7 +202,9 @@ class GameArmingEndToEndTest {
     }
 
     private fun openGame() {
-        context.startActivity(Intent(AndroidSettings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(
+            Intent().setClassName(game, StandInGameActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 
     private fun bubbleLook(): BubbleView.Look? = e2e.onMain { graph.overlay.bubbleLook() }

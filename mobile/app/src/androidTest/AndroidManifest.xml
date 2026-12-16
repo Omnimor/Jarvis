@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test APK (package app.jarvis.mobile.test) doubles as a "game" for the end-to-end tests. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- appCategory="game": Jarvis' game detection (Auto) must recognise it like a real game. -->
+    <application
+        android:appCategory="game"
+        android:label="TestGame">
+        <!-- A launcher entry, so Jarvis may see the package (it queries launcher apps only). -->
+        <activity
+            android:name="app.jarvis.mobile.StandInGameActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

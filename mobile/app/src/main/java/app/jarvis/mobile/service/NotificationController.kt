@@ -150,6 +150,17 @@ class NotificationController(private val context: Context) {
         return builder.build()
     }
 
+    /**
+     * A clip's result as a notification of its own, only while Jarvis is neither armed nor recording.
+     * Otherwise Android (16 and newer) bundles it with the ongoing notification into a group, which
+     * hides Start / Clip / Pause / Stop behind an extra tap; the toast and the bubble report the clip then.
+     */
+    fun showsClipResults(capture: CaptureState, arm: ArmState): Boolean =
+        capture.status != CaptureStatus.RECORDING && capture.status != CaptureStatus.PAUSED && arm.armed == null
+
+    /** Removes the last clip's notification, so the ongoing notification stays on its own. */
+    fun cancelClipResult() = manager.cancel(ID_CLIP_RESULT)
+
     @SuppressLint("MissingPermission") // checked by canPost()
     fun clipSaved(clip: SavedClip) {
         if (!canPost()) return

@@ -207,6 +207,8 @@ class ArmService : Service(), ArmController.Effects {
     override fun setArmed(packageName: String?) {
         val target = packageName?.let { AppTarget(it, graph.apps.label(it)) }
         val keepBubble = graph.settings.current.value.keepBubbleAfterGame
+        // The "tap to start" notification must stay on its own (see NotificationController.showsClipResults).
+        if (target != null) graph.notifications.cancelClipResult()
         graph.armState.update { it.copy(armed = target, bubbleKept = if (target != null) keepBubble else it.bubbleKept) }
         JLog.i(if (target != null) "Armed for ${target.label} (${target.packageName})" else "Not armed")
     }

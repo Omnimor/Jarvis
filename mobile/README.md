@@ -88,10 +88,11 @@ cd mobile
 
 End-to-end tests run on an emulator (Linux with KVM, as in CI). They press Android's real
 screen-capture dialog, the notification's buttons and the bubble, then check the saved MP4s. The
-game test uses Android's Settings app as the "game": it checks that Jarvis arms when it opens, that
-Not now works, that the bubble starts the capture and clips with the game's own clip length and
-name, that the control panel opens, and that leaving the game pauses, resumes and finally stops the
-capture:
+game test opens a small stand-in game from the test package (it declares itself a game, like real
+games do): it checks that Jarvis recognises and arms for it, that Not now works, that the bubble
+starts the capture and clips with the game's own clip length and name, that the control panel opens
+and clips, that a saved clip does not add a second notification, and that leaving the game pauses,
+resumes and finally stops the capture:
 
 ```bash
 scripts/emulator-test.sh 34 google_apis

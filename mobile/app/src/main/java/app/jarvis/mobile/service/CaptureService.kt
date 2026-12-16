@@ -117,6 +117,7 @@ class CaptureService : Service(), CaptureEngine.Listener {
         val app = graph.armState.value.armed
         val settings = graph.settings.current.value.forApp(app?.packageName)
         val mode = modeName?.let { runCatching { CaptureMode.valueOf(it) }.getOrNull() } ?: settings.captureMode
+        graph.notifications.cancelClipResult() // keep the capture notification on its own (see showsClipResults)
         graph.captureState.update {
             it.copy(
                 status = CaptureStatus.WAITING_FOR_CONSENT,
@@ -249,12 +250,16 @@ class CaptureService : Service(), CaptureEngine.Listener {
                         savedAtMs = System.currentTimeMillis(),
                     )
                     graph.captureState.update { it.copy(lastClip = clip) }
-                    graph.notifications.clipSaved(clip)
+                    if (graph.notifications.showsClipResults(graph.captureState.value, graph.armState.value)) {
+                        graph.notifications.clipSaved(clip)
+                    }
                     toast("Clip saved (${(clip.durationMs + 500) / 1000} s)")
                 }
                 is ClipOutcome.Failed -> {
                     graph.captureState.update { it.copy(message = StatusMessage("Clip not saved: ${outcome.message}", isError = true)) }
-                    graph.notifications.clipFailed(outcome.message)
+                    if (graph.notifications.showsClipResults(graph.captureState.value, graph.armState.value)) {
+                        graph.notifications.clipFailed(outcome.message)
+                    }
                     toast("Clip not saved: ${outcome.message}")
                 }
             }
